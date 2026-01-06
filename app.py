@@ -1,14 +1,20 @@
 """
-StratAI v2.1 - Professional Mineral Resource Estimation Solution
+StratAI v3.0 - Professional Mineral Resource Estimation Platform
 ================================================================
-A full 3D modelling and estimation tool with:
-- Beginner/Expert modes with coaching
-- Stage-based optional audits
-- South32-inspired professional design
-- Google Gemini AI integration
+A comprehensive 3D modelling and estimation tool for stratiform deposits
+with full compliance support for SAMREC, JORC, and NI 43-101.
+
+Features:
+- Beginner/Expert modes with full coaching
+- Separate geology file uploads (Collar, Lithology, Survey, Assay, Structure)
+- Dynamic 3D visualization with polygon/string controls
+- Voice/text AI assistant always visible
+- Stage-based workflow with optional audits
+- Editable Word/PDF report generation
+- Real-time status updates (what and why)
 
 Author: StratAI Development Team
-Version: 2.1.0
+Version: 3.0.0
 """
 
 import streamlit as st
@@ -16,54 +22,34 @@ import pandas as pd
 import numpy as np
 from scipy.interpolate import griddata, Rbf
 from scipy.spatial import distance, ConvexHull
+from scipy.spatial.distance import pdist
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 from fpdf import FPDF
 import io
 from datetime import datetime
-import base64
+import time
+import json
 
-# Import modules
-from ai_copilot import (
-    initialize_gemini,
-    WorkflowStage,
-    GeologistAgent,
-    create_enhanced_3d_model,
-    CPAuditor,
-    render_chat_interface
+# Import custom modules
+from compliance_module import (
+    ComplianceStandard, get_compliance_config, classify_resource,
+    STRATIFORM_COMMODITIES, get_default_sg, get_terminology
 )
-
-from beginner_mode import (
-    UserMode,
-    initialize_user_mode,
-    render_mode_selector,
-    is_beginner_mode,
-    is_expert_mode,
-    render_stage_guidance,
-    render_contextual_help,
-    render_beginner_welcome,
-    render_ask_ai_prompt,
-    render_mode_switcher,
-    render_suggested_questions,
-    GLOSSARY
-)
-
+from data_management import DataManager, render_data_upload_ui
+from ai_assistant import AIAssistant
+from visualization import Visualization3D, VisualizationConfig
+from report_generator import ReportData, ReportGenerator, render_report_editor, render_report_preview, render_export_options
 from audit_system import (
-    AuditStage,
-    DataManagementAuditor,
-    GeologicalModellingAuditor,
-    ResourceEstimationAuditor,
-    ReportGenerationAuditor,
-    render_audit_button,
-    render_audit_results,
-    render_audit_panel,
-    StageAuditResult
+    AuditStage, DataManagementAuditor, GeologicalModellingAuditor,
+    ResourceEstimationAuditor, ReportGenerationAuditor, render_audit_results
 )
 
 # =============================================================================
 # PAGE CONFIGURATION
 # =============================================================================
 st.set_page_config(
-    page_title="StratAI v2.1 - Professional Resource Estimation",
+    page_title="StratAI v3.0 - Resource Estimation",
     page_icon="⛏️",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -72,1363 +58,1585 @@ st.set_page_config(
 # =============================================================================
 # SOUTH32-INSPIRED PROFESSIONAL CSS
 # =============================================================================
-st.markdown("""
-<style>
-    /* Import Google Fonts */
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
-    
-    /* Root variables - South32 Color Scheme */
-    :root {
-        --primary-dark: #1a1a1a;
-        --primary-darker: #0d0d0d;
-        --accent-lime: #c8ff00;
-        --accent-yellow: #d4ff00;
-        --text-white: #ffffff;
-        --text-grey: #a0a0a0;
-        --text-light-grey: #c0c0c0;
-        --card-bg: #242424;
-        --card-bg-hover: #2a2a2a;
-        --border-color: #3a3a3a;
-        --success-green: #00c853;
-        --warning-orange: #ff9800;
-        --error-red: #f44336;
-        --info-blue: #2196f3;
-    }
-    
-    /* Global styling */
-    .stApp {
-        background: linear-gradient(180deg, var(--primary-darker) 0%, var(--primary-dark) 100%);
-        font-family: 'Inter', sans-serif;
-    }
-    
-    /* Main container */
-    .main .block-container {
-        padding-top: 1rem;
-        padding-bottom: 2rem;
-        max-width: 100%;
-    }
-    
-    /* Headers */
-    h1, h2, h3, h4, h5, h6 {
-        font-family: 'Inter', sans-serif !important;
-        font-weight: 700 !important;
-        color: var(--text-white) !important;
-    }
-    
-    /* Accent text */
-    .accent-text {
-        color: var(--accent-lime) !important;
-        font-weight: 700;
-    }
-    
-    /* Metric cards - South32 style */
-    div[data-testid="metric-container"] {
-        background: var(--card-bg);
-        border: 1px solid var(--border-color);
-        padding: 20px;
-        border-radius: 8px;
-        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
-        transition: all 0.3s ease;
-    }
-    
-    div[data-testid="metric-container"]:hover {
-        border-color: var(--accent-lime);
-        box-shadow: 0 4px 25px rgba(200, 255, 0, 0.15);
-    }
-    
-    div[data-testid="metric-container"] label {
-        color: var(--text-grey) !important;
-        font-weight: 500;
-        font-size: 0.85rem;
-        text-transform: uppercase;
-        letter-spacing: 0.5px;
-    }
-    
-    div[data-testid="metric-container"] div[data-testid="stMetricValue"] {
-        color: var(--text-white) !important;
-        font-size: 1.8rem !important;
-        font-weight: 700 !important;
-    }
-    
-    /* Sidebar styling */
-    section[data-testid="stSidebar"] {
-        background: var(--primary-darker);
-        border-right: 1px solid var(--border-color);
-    }
-    
-    section[data-testid="stSidebar"] .stMarkdown h1,
-    section[data-testid="stSidebar"] .stMarkdown h2,
-    section[data-testid="stSidebar"] .stMarkdown h3 {
-        color: var(--accent-lime) !important;
-    }
-    
-    /* Button styling - South32 lime accent */
-    .stButton > button {
-        background: transparent;
-        color: var(--accent-lime);
-        border: 2px solid var(--accent-lime);
-        border-radius: 4px;
-        padding: 0.6rem 1.2rem;
-        font-weight: 600;
-        font-family: 'Inter', sans-serif;
-        text-transform: uppercase;
-        letter-spacing: 0.5px;
-        transition: all 0.3s ease;
-    }
-    
-    .stButton > button:hover {
-        background: var(--accent-lime);
-        color: var(--primary-dark);
-        box-shadow: 0 4px 15px rgba(200, 255, 0, 0.3);
-    }
-    
-    /* Primary action button */
-    .stButton > button[kind="primary"] {
-        background: var(--accent-lime);
-        color: var(--primary-dark);
-        border: none;
-    }
-    
-    .stButton > button[kind="primary"]:hover {
-        background: var(--accent-yellow);
-        box-shadow: 0 4px 20px rgba(200, 255, 0, 0.4);
-    }
-    
-    /* Tab styling */
-    .stTabs [data-baseweb="tab-list"] {
-        background: var(--card-bg);
-        border-radius: 8px;
-        padding: 5px;
-        gap: 5px;
-    }
-    
-    .stTabs [data-baseweb="tab"] {
-        background: transparent;
-        color: var(--text-grey);
-        border-radius: 6px;
-        padding: 10px 20px;
-        font-weight: 500;
-    }
-    
-    .stTabs [aria-selected="true"] {
-        background: var(--accent-lime) !important;
-        color: var(--primary-dark) !important;
-        font-weight: 700;
-    }
-    
-    /* Expander styling */
-    .streamlit-expanderHeader {
-        background: var(--card-bg);
-        border: 1px solid var(--border-color);
-        border-radius: 8px;
-        color: var(--text-white) !important;
-        font-weight: 600;
-    }
-    
-    .streamlit-expanderHeader:hover {
-        border-color: var(--accent-lime);
-    }
-    
-    /* Select box styling */
-    .stSelectbox > div > div {
-        background: var(--card-bg);
-        border: 1px solid var(--border-color);
-        border-radius: 4px;
-        color: var(--text-white);
-    }
-    
-    /* Input styling */
-    .stTextInput > div > div > input,
-    .stNumberInput > div > div > input {
-        background: var(--card-bg);
-        border: 1px solid var(--border-color);
-        border-radius: 4px;
-        color: var(--text-white);
-    }
-    
-    .stTextInput > div > div > input:focus,
-    .stNumberInput > div > div > input:focus {
-        border-color: var(--accent-lime);
-        box-shadow: 0 0 0 2px rgba(200, 255, 0, 0.2);
-    }
-    
-    /* Dataframe styling */
-    .stDataFrame {
-        border: 1px solid var(--border-color);
-        border-radius: 8px;
-        overflow: hidden;
-    }
-    
-    /* Success/Warning/Error messages */
-    .stSuccess {
-        background: rgba(0, 200, 83, 0.1);
-        border-left: 4px solid var(--success-green);
-    }
-    
-    .stWarning {
-        background: rgba(255, 152, 0, 0.1);
-        border-left: 4px solid var(--warning-orange);
-    }
-    
-    .stError {
-        background: rgba(244, 67, 54, 0.1);
-        border-left: 4px solid var(--error-red);
-    }
-    
-    .stInfo {
-        background: rgba(200, 255, 0, 0.1);
-        border-left: 4px solid var(--accent-lime);
-    }
-    
-    /* Custom classes */
-    .hero-title {
-        font-size: 3rem;
-        font-weight: 800;
-        color: var(--text-white);
-        line-height: 1.1;
-        margin-bottom: 0.5rem;
-    }
-    
-    .hero-accent {
-        color: var(--accent-lime);
-    }
-    
-    .version-badge {
-        background: var(--accent-lime);
-        color: var(--primary-dark);
-        padding: 4px 12px;
-        border-radius: 20px;
-        font-size: 12px;
-        font-weight: 700;
-        text-transform: uppercase;
-    }
-    
-    .mode-badge {
-        background: var(--card-bg);
-        border: 1px solid var(--accent-lime);
-        color: var(--accent-lime);
-        padding: 4px 12px;
-        border-radius: 20px;
-        font-size: 11px;
-        font-weight: 600;
-        text-transform: uppercase;
-    }
-    
-    .stage-card {
-        background: var(--card-bg);
-        border: 1px solid var(--border-color);
-        border-radius: 8px;
-        padding: 15px;
-        text-align: center;
-        transition: all 0.3s ease;
-    }
-    
-    .stage-card.active {
-        border-color: var(--accent-lime);
-        box-shadow: 0 0 20px rgba(200, 255, 0, 0.2);
-    }
-    
-    .stage-card.completed {
-        border-color: var(--success-green);
-    }
-    
-    .stage-number {
-        font-size: 24px;
-        font-weight: 800;
-        color: var(--accent-lime);
-    }
-    
-    .stage-title {
-        font-size: 12px;
-        color: var(--text-grey);
-        text-transform: uppercase;
-        letter-spacing: 0.5px;
-        margin-top: 5px;
-    }
-    
-    .stage-status {
-        font-size: 11px;
-        margin-top: 8px;
-        padding: 3px 8px;
-        border-radius: 10px;
-        display: inline-block;
-    }
-    
-    .status-completed {
-        background: rgba(0, 200, 83, 0.2);
-        color: var(--success-green);
-    }
-    
-    .status-active {
-        background: rgba(200, 255, 0, 0.2);
-        color: var(--accent-lime);
-    }
-    
-    .status-pending {
-        background: rgba(160, 160, 160, 0.2);
-        color: var(--text-grey);
-    }
-    
-    .coaching-card {
-        background: linear-gradient(135deg, #1a2a1a 0%, #2a3a2a 100%);
-        border: 1px solid var(--accent-lime);
-        border-radius: 12px;
-        padding: 20px;
-        margin: 10px 0;
-    }
-    
-    .coaching-title {
-        color: var(--accent-lime);
-        font-weight: 700;
-        font-size: 16px;
-        margin-bottom: 10px;
-    }
-    
-    .coaching-content {
-        color: var(--text-light-grey);
-        font-size: 14px;
-        line-height: 1.6;
-    }
-    
-    .audit-score {
-        font-size: 48px;
-        font-weight: 800;
-        text-align: center;
-    }
-    
-    .audit-score.high {
-        color: var(--success-green);
-    }
-    
-    .audit-score.medium {
-        color: var(--warning-orange);
-    }
-    
-    .audit-score.low {
-        color: var(--error-red);
-    }
-    
-    /* Plotly chart dark theme */
-    .js-plotly-plot {
-        border-radius: 8px;
-        overflow: hidden;
-    }
-    
-    /* Scrollbar styling */
-    ::-webkit-scrollbar {
-        width: 8px;
-        height: 8px;
-    }
-    
-    ::-webkit-scrollbar-track {
-        background: var(--primary-darker);
-    }
-    
-    ::-webkit-scrollbar-thumb {
-        background: var(--border-color);
-        border-radius: 4px;
-    }
-    
-    ::-webkit-scrollbar-thumb:hover {
-        background: var(--accent-lime);
-    }
-    
-    /* Animation for stage transitions */
-    @keyframes pulse-lime {
-        0%, 100% { box-shadow: 0 0 0 0 rgba(200, 255, 0, 0.4); }
-        50% { box-shadow: 0 0 20px 5px rgba(200, 255, 0, 0.2); }
-    }
-    
-    .pulse-animation {
-        animation: pulse-lime 2s infinite;
-    }
-</style>
-""", unsafe_allow_html=True)
+def load_css():
+    st.markdown("""
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+        
+        :root {
+            --primary-dark: #1a1a1a;
+            --primary-darker: #0d0d0d;
+            --accent-lime: #c8ff00;
+            --accent-cyan: #00c8ff;
+            --text-white: #ffffff;
+            --text-grey: #a0a0a0;
+            --card-bg: #242424;
+            --border-color: #3a3a3a;
+            --success-green: #00c853;
+            --warning-orange: #ff9800;
+            --error-red: #f44336;
+        }
+        
+        .stApp {
+            background: linear-gradient(180deg, var(--primary-darker) 0%, var(--primary-dark) 100%);
+            font-family: 'Inter', sans-serif;
+        }
+        
+        .main .block-container {
+            padding-top: 1rem;
+            max-width: 100%;
+        }
+        
+        h1, h2, h3, h4, h5, h6 {
+            font-family: 'Inter', sans-serif !important;
+            color: var(--text-white) !important;
+        }
+        
+        /* Workflow tiles */
+        .workflow-tile {
+            background: var(--card-bg);
+            border: 2px solid var(--border-color);
+            border-radius: 12px;
+            padding: 20px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            margin: 5px;
+        }
+        
+        .workflow-tile:hover {
+            border-color: var(--accent-lime);
+            transform: translateY(-3px);
+            box-shadow: 0 8px 25px rgba(200, 255, 0, 0.2);
+        }
+        
+        .workflow-tile.active {
+            border-color: var(--accent-lime);
+            background: linear-gradient(135deg, #1a2a1a 0%, #2a3a2a 100%);
+        }
+        
+        .workflow-tile.completed {
+            border-color: var(--success-green);
+        }
+        
+        .tile-icon { font-size: 2.5rem; margin-bottom: 10px; }
+        .tile-title { color: var(--text-white); font-size: 1rem; font-weight: 600; }
+        .tile-status { color: var(--text-grey); font-size: 0.8rem; margin-top: 5px; }
+        
+        /* Process flow sidebar */
+        .process-step {
+            display: flex;
+            align-items: center;
+            padding: 12px;
+            margin: 4px 0;
+            border-radius: 8px;
+            transition: all 0.2s ease;
+        }
+        
+        .process-step.current {
+            background: rgba(200, 255, 0, 0.1);
+            border-left: 3px solid var(--accent-lime);
+        }
+        
+        .step-number {
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            margin-right: 12px;
+        }
+        
+        .step-number.pending { background: #333; color: #888; }
+        .step-number.current { background: var(--accent-lime); color: var(--primary-dark); }
+        .step-number.completed { background: var(--success-green); color: white; }
+        
+        /* Chat interface */
+        .chat-container {
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 16px;
+            max-height: 350px;
+            overflow-y: auto;
+        }
+        
+        .chat-message {
+            padding: 10px 14px;
+            margin: 8px 0;
+            border-radius: 8px;
+            font-size: 0.9rem;
+        }
+        
+        .user-message {
+            background: #2a3a2a;
+            border-left: 3px solid var(--accent-lime);
+        }
+        
+        .assistant-message {
+            background: #2a2a3a;
+            border-left: 3px solid var(--accent-cyan);
+        }
+        
+        /* Status panel */
+        .status-panel {
+            background: linear-gradient(135deg, #1a2a1a 0%, #2a3a2a 100%);
+            border: 1px solid var(--accent-lime);
+            border-radius: 12px;
+            padding: 16px;
+            margin: 10px 0;
+        }
+        
+        .status-what {
+            color: var(--accent-lime);
+            font-weight: 600;
+            font-size: 0.95rem;
+        }
+        
+        .status-why {
+            background: rgba(0, 200, 255, 0.1);
+            border-left: 3px solid var(--accent-cyan);
+            padding: 10px;
+            margin-top: 10px;
+            border-radius: 0 8px 8px 0;
+            font-size: 0.85rem;
+            color: var(--text-grey);
+        }
+        
+        /* Command panel */
+        .command-btn {
+            background: #252525;
+            border: 1px solid #444;
+            border-radius: 8px;
+            padding: 10px;
+            color: white;
+            width: 100%;
+            margin: 4px 0;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            text-align: left;
+        }
+        
+        .command-btn:hover {
+            border-color: var(--accent-lime);
+            background: #2a2a2a;
+        }
+        
+        /* Coaching panel */
+        .coaching-panel {
+            background: linear-gradient(135deg, #1a1a2a 0%, #2a2a3a 100%);
+            border: 1px solid var(--accent-cyan);
+            border-radius: 12px;
+            padding: 16px;
+            margin: 10px 0;
+        }
+        
+        .coaching-title {
+            color: var(--accent-cyan);
+            font-weight: 600;
+            margin-bottom: 10px;
+        }
+        
+        /* Progress bar */
+        .progress-container {
+            background: #333;
+            border-radius: 10px;
+            height: 24px;
+            overflow: hidden;
+            margin: 10px 0;
+        }
+        
+        .progress-bar {
+            background: linear-gradient(90deg, var(--accent-lime) 0%, var(--success-green) 100%);
+            height: 100%;
+            border-radius: 10px;
+            transition: width 0.5s ease;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 600;
+            color: var(--primary-dark);
+            font-size: 0.8rem;
+        }
+        
+        /* Metric cards */
+        div[data-testid="metric-container"] {
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            padding: 16px;
+            border-radius: 8px;
+        }
+        
+        div[data-testid="metric-container"]:hover {
+            border-color: var(--accent-lime);
+        }
+        
+        /* Buttons */
+        .stButton > button {
+            background: transparent;
+            color: var(--accent-lime);
+            border: 2px solid var(--accent-lime);
+            border-radius: 6px;
+            font-weight: 600;
+            transition: all 0.3s ease;
+        }
+        
+        .stButton > button:hover {
+            background: var(--accent-lime);
+            color: var(--primary-dark);
+        }
+        
+        .stButton > button[kind="primary"] {
+            background: var(--accent-lime);
+            color: var(--primary-dark);
+            border: none;
+        }
+        
+        /* Tabs */
+        .stTabs [data-baseweb="tab-list"] {
+            background: var(--card-bg);
+            border-radius: 8px;
+            padding: 5px;
+        }
+        
+        .stTabs [aria-selected="true"] {
+            background: var(--accent-lime) !important;
+            color: var(--primary-dark) !important;
+        }
+        
+        /* Sidebar */
+        section[data-testid="stSidebar"] {
+            background: var(--primary-darker);
+            border-right: 1px solid var(--border-color);
+        }
+        
+        /* Hide streamlit branding */
+        #MainMenu {visibility: hidden;}
+        footer {visibility: hidden;}
+        
+        /* Scrollbar */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: var(--primary-darker); }
+        ::-webkit-scrollbar-thumb { background: var(--border-color); border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: var(--accent-lime); }
+    </style>
+    """, unsafe_allow_html=True)
 
 
 # =============================================================================
-# WORKFLOW PROGRESS COMPONENT
+# SESSION STATE INITIALIZATION
 # =============================================================================
+def init_session_state():
+    """Initialize all session state variables."""
+    defaults = {
+        'initialized': False,
+        'mode': None,
+        'compliance_standard': None,
+        'commodity': None,
+        'current_stage': 'setup',
+        'stage_status': {
+            'data_management': 'pending',
+            'geological_modelling': 'pending',
+            'resource_estimation': 'pending',
+            'report_generation': 'pending'
+        },
+        'data_manager': None,
+        'ai_assistant': None,
+        'viz_config': None,
+        'report_data': None,
+        'audit_results': {},
+        'show_visualization': True,
+        'show_coaching': True,
+        'coaching_mode': 'text',
+        'chat_history': [],
+        'current_action': None,
+        'action_progress': 0,
+        'filters': {},
+        'expanded_tile': None,
+        'selected_seam': None,
+        'estimation_results': None
+    }
+    
+    for key, value in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = value
 
-def render_workflow_progress(current_stage: int, audit_history: dict = None):
-    """Render the workflow progress bar with South32 styling."""
+
+# =============================================================================
+# SETUP SCREEN
+# =============================================================================
+def render_setup_screen():
+    """Render the initial setup screen for compliance, commodity, and mode selection."""
+    
+    st.markdown("""
+    <div style="text-align: center; padding: 30px 0;">
+        <h1 style="color: #c8ff00; font-size: 3.5rem; margin-bottom: 0;">⛏️ StratAI</h1>
+        <p style="color: #888; font-size: 1.3rem; margin-top: 10px;">Professional Mineral Resource Estimation Platform</p>
+        <p style="color: #666; font-size: 0.95rem;">Optimized for Stratiform Deposits | SAMREC • JORC • NI 43-101</p>
+    </div>
+    """, unsafe_allow_html=True)
+    
+    # Step 1: Compliance Standard
+    if st.session_state.compliance_standard is None:
+        st.markdown("### 📋 Step 1: Select Compliance Standard")
+        st.markdown("*Choose the reporting standard for your resource estimation*")
+        
+        col1, col2, col3 = st.columns(3)
+        
+        with col1:
+            st.markdown("""
+            <div class="workflow-tile">
+                <div class="tile-icon">🇿🇦</div>
+                <div class="tile-title">SAMREC Code</div>
+                <div class="tile-status">South African Code for Reporting<br>JSE Listed Companies</div>
+            </div>
+            """, unsafe_allow_html=True)
+            if st.button("Select SAMREC", key="btn_samrec", use_container_width=True):
+                st.session_state.compliance_standard = ComplianceStandard.SAMREC
+                st.rerun()
+        
+        with col2:
+            st.markdown("""
+            <div class="workflow-tile">
+                <div class="tile-icon">🇦🇺</div>
+                <div class="tile-title">JORC Code</div>
+                <div class="tile-status">Australasian Code for Reporting<br>ASX Listed Companies</div>
+            </div>
+            """, unsafe_allow_html=True)
+            if st.button("Select JORC", key="btn_jorc", use_container_width=True):
+                st.session_state.compliance_standard = ComplianceStandard.JORC
+                st.rerun()
+        
+        with col3:
+            st.markdown("""
+            <div class="workflow-tile">
+                <div class="tile-icon">🇨🇦</div>
+                <div class="tile-title">NI 43-101</div>
+                <div class="tile-status">Canadian National Instrument<br>TSX Listed Companies</div>
+            </div>
+            """, unsafe_allow_html=True)
+            if st.button("Select NI 43-101", key="btn_ni43101", use_container_width=True):
+                st.session_state.compliance_standard = ComplianceStandard.NI_43_101
+                st.rerun()
+        
+        return False
+    
+    # Step 2: Commodity Type
+    if st.session_state.commodity is None:
+        config = get_compliance_config(st.session_state.compliance_standard)
+        st.markdown(f"### ⛏️ Step 2: Select Commodity Type")
+        st.markdown(f"*Using **{config.name}** reporting standard*")
+        
+        st.info("⚠️ StratAI is optimized for **stratiform (layered) deposits**. Other deposit types may require additional customization.")
+        
+        # Common stratiform commodities
+        commodities = ["Coal", "Iron Ore", "Chrome", "Manganese", "Bauxite", "Phosphate", "Potash", "Limestone", "Other"]
+        
+        cols = st.columns(3)
+        for i, commodity in enumerate(commodities):
+            with cols[i % 3]:
+                if st.button(commodity, key=f"btn_comm_{i}", use_container_width=True):
+                    if commodity == "Other":
+                        st.session_state.commodity = "Other Stratiform"
+                    else:
+                        st.session_state.commodity = commodity
+                    st.rerun()
+        
+        return False
+    
+    # Step 3: Experience Mode
+    if st.session_state.mode is None:
+        st.markdown("### 🎓 Step 3: Select Experience Mode")
+        
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            st.markdown("""
+            <div class="workflow-tile">
+                <div class="tile-icon">🎓</div>
+                <div class="tile-title">Beginner Mode</div>
+                <div class="tile-status">
+                    Full guidance with step-by-step coaching<br>
+                    Explanations of WHY each step matters<br>
+                    AI assistant with voice/text support<br>
+                    Best practice recommendations
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
+            if st.button("Start as Beginner", key="btn_beginner", type="primary", use_container_width=True):
+                st.session_state.mode = 'beginner'
+                st.session_state.show_coaching = True
+                st.session_state.current_stage = 'data_management'
+                st.rerun()
+        
+        with col2:
+            st.markdown("""
+            <div class="workflow-tile">
+                <div class="tile-icon">⚡</div>
+                <div class="tile-title">Expert Mode</div>
+                <div class="tile-status">
+                    Streamlined interface<br>
+                    Quick access to all features<br>
+                    AI assistant available on demand<br>
+                    No tutorial interruptions
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
+            if st.button("Start as Expert", key="btn_expert", use_container_width=True):
+                st.session_state.mode = 'expert'
+                st.session_state.show_coaching = False
+                st.session_state.current_stage = 'data_management'
+                st.rerun()
+        
+        # Coaching mode selection for beginners
+        st.markdown("---")
+        st.markdown("**Coaching Feedback Preference:**")
+        coaching_mode = st.radio(
+            "How would you like to receive coaching feedback?",
+            ["Text (on-screen guidance)", "Audio (spoken guidance)"],
+            horizontal=True,
+            label_visibility="collapsed"
+        )
+        st.session_state.coaching_mode = 'audio' if 'Audio' in coaching_mode else 'text'
+        
+        return False
+    
+    return True
+
+
+# =============================================================================
+# HEADER
+# =============================================================================
+def render_header():
+    """Render the main application header."""
+    config = get_compliance_config(st.session_state.compliance_standard)
+    
+    col1, col2, col3, col4 = st.columns([3, 1, 1, 1])
+    
+    with col1:
+        st.markdown(f"""
+        <div style="display: flex; align-items: center; gap: 16px;">
+            <span style="font-size: 2.2rem;">⛏️</span>
+            <div>
+                <h2 style="color: #c8ff00; margin: 0; font-size: 1.6rem;">StratAI</h2>
+                <span style="color: #888; font-size: 0.85rem;">{config.name} | {st.session_state.commodity}</span>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+    
+    with col2:
+        mode_icon = "🎓" if st.session_state.mode == 'beginner' else "⚡"
+        mode_label = "Beginner" if st.session_state.mode == 'beginner' else "Expert"
+        st.markdown(f"""
+        <div style="background: #252525; padding: 8px 16px; border-radius: 20px; text-align: center; border: 1px solid #c8ff00;">
+            <span style="color: #c8ff00;">{mode_icon} {mode_label}</span>
+        </div>
+        """, unsafe_allow_html=True)
+    
+    with col3:
+        if st.button("🏠 Home", use_container_width=True):
+            for key in ['compliance_standard', 'commodity', 'mode', 'current_stage']:
+                st.session_state[key] = None if key != 'current_stage' else 'setup'
+            st.session_state.stage_status = {k: 'pending' for k in st.session_state.stage_status}
+            st.rerun()
+    
+    with col4:
+        st.markdown("""
+        <div style="background: #c8ff00; color: #0d0d0d; padding: 8px 16px; border-radius: 20px; text-align: center; font-weight: 700;">
+            v3.0
+        </div>
+        """, unsafe_allow_html=True)
+
+
+# =============================================================================
+# WORKFLOW TILES
+# =============================================================================
+def render_workflow_tiles():
+    """Render clickable workflow stage tiles."""
+    
     stages = [
-        {"num": 1, "title": "Data Management", "icon": "📁"},
-        {"num": 2, "title": "Geological Modelling", "icon": "🌐"},
-        {"num": 3, "title": "Resource Estimation", "icon": "📊"},
-        {"num": 4, "title": "Report Generation", "icon": "📄"}
+        ('data_management', '📁', 'Data Management', 'Load and validate data'),
+        ('geological_modelling', '🗺️', 'Geological Modelling', 'Build 3D model'),
+        ('resource_estimation', '📊', 'Resource Estimation', 'Calculate tonnage'),
+        ('report_generation', '📝', 'Report Generation', 'Generate report')
     ]
-    
-    audit_history = audit_history or {}
     
     cols = st.columns(4)
     
-    for i, stage in enumerate(stages):
+    for i, (stage_id, icon, title, desc) in enumerate(stages):
+        status = st.session_state.stage_status[stage_id]
+        is_current = st.session_state.current_stage == stage_id
+        
         with cols[i]:
-            # Determine status
-            if stage["num"] < current_stage:
-                status = "completed"
-                status_text = "✓ Completed"
-                status_class = "status-completed"
-            elif stage["num"] == current_stage:
-                status = "active"
-                status_text = "● In Progress"
-                status_class = "status-active"
+            # Status styling
+            if status == 'completed':
+                status_text = "✅ Completed"
+                tile_class = "completed"
+            elif is_current:
+                status_text = "🔄 In Progress"
+                tile_class = "active"
             else:
-                status = "pending"
-                status_text = "○ Pending"
-                status_class = "status-pending"
+                status_text = "⏳ Pending"
+                tile_class = ""
             
-            # Check if audited
-            stage_key = [AuditStage.DATA_MANAGEMENT, AuditStage.GEOLOGICAL_MODELLING, 
-                        AuditStage.RESOURCE_ESTIMATION, AuditStage.REPORT_GENERATION][i]
-            audited = stage_key in audit_history
-            audit_icon = "🔍" if audited else ""
+            # Audit indicator
+            audit_icon = "🔍" if stage_id in st.session_state.audit_results else ""
             
             st.markdown(f"""
-            <div class="stage-card {'active' if status == 'active' else 'completed' if status == 'completed' else ''}">
-                <div style="font-size: 24px;">{stage['icon']}</div>
-                <div class="stage-number">Stage {stage['num']}</div>
-                <div class="stage-title">{stage['title']}</div>
-                <div class="stage-status {status_class}">{status_text} {audit_icon}</div>
+            <div class="workflow-tile {tile_class}">
+                <div class="tile-icon">{icon}</div>
+                <div class="tile-title">{title}</div>
+                <div class="tile-status">{status_text} {audit_icon}</div>
             </div>
             """, unsafe_allow_html=True)
+            
+            if st.button(f"Open", key=f"btn_tile_{stage_id}", use_container_width=True):
+                st.session_state.current_stage = stage_id
+                st.session_state.expanded_tile = stage_id
+                st.rerun()
 
 
 # =============================================================================
-# COACHING SYSTEM
+# STATUS PANEL (What the tool is doing and why)
 # =============================================================================
-
-def render_coaching_panel(stage: int, context: str = ""):
-    """Render the coaching panel with contextual guidance."""
-    coaching_content = {
-        1: {
-            "title": "🎓 Data Management Coaching",
-            "content": """
-**What you're doing:** Loading and validating your drillhole data.
-
-**Why it matters:** Quality data is the foundation of reliable resource estimates. Errors here propagate through the entire workflow.
-
-**Key checks:**
-• Ensure all required columns are present (HoleID, X, Y, Z, From, To, Lithology)
-• Verify coordinates are in a consistent projection
-• Check that From < To for all intervals
-• Look for missing values or duplicates
-
-**Pro tip:** Run the Data Management Audit before proceeding to catch issues early!
-            """,
-            "next_step": "Once your data is validated, select your target seam to begin geological modelling."
+def render_status_panel(action: str, details: str = ""):
+    """Render the status panel showing what the tool is doing and why."""
+    
+    status_messages = {
+        'loading_data': {
+            'what': "📥 Loading geological data files...",
+            'why': "Data files contain drillhole information that forms the foundation of your resource estimate. Each file type (Collar, Lithology, Survey, Assay) provides different but essential information."
         },
-        2: {
-            "title": "🎓 Geological Modelling Coaching",
-            "content": """
-**What you're doing:** Creating a 3D representation of your deposit.
-
-**Why it matters:** The geological model defines the shape and extent of your resource. Poor modelling leads to over or under-estimation.
-
-**Key concepts:**
-• **Implicit surfaces** - Mathematical surfaces fitted through your data points
-• **RBF interpolation** - Creates smooth, geologically realistic surfaces
-• **Cross-sections** - 2D slices to validate your model
-
-**Pro tip:** Rotate the 3D model to view from different angles. Check if surfaces honor your drillhole intersections!
-            """,
-            "next_step": "Review your model carefully, then proceed to resource estimation."
+        'validating_data': {
+            'what': "✅ Validating data quality...",
+            'why': "Data validation catches errors early. Common issues like missing coordinates, negative thicknesses, or duplicate records can significantly impact your resource estimate if not corrected."
         },
-        3: {
-            "title": "🎓 Resource Estimation Coaching",
-            "content": """
-**What you're doing:** Calculating tonnage and classifying your resource.
-
-**Why it matters:** This is the core deliverable - the numbers that drive investment and mining decisions.
-
-**Key concepts:**
-• **Tonnage** = Volume × Specific Gravity
-• **Classification** based on data confidence:
-  - MEASURED: <250m spacing (highest confidence)
-  - INDICATED: 250-500m spacing (reasonable confidence)
-  - INFERRED: >500m spacing (lower confidence)
-
-**Pro tip:** Always verify your specific gravity value is appropriate for your commodity!
-            """,
-            "next_step": "Run the Resource Estimation Audit to validate your numbers before reporting."
+        'merging_data': {
+            'what': "🔗 Merging data files...",
+            'why': "Combining collar, lithology, survey, and assay data creates a unified dataset. This allows us to track each drillhole from surface to depth with all associated measurements."
         },
-        4: {
-            "title": "🎓 Report Generation Coaching",
-            "content": """
-**What you're doing:** Creating a compliant resource statement.
-
-**Why it matters:** Reports communicate your findings to stakeholders and must meet regulatory standards.
-
-**Key requirements:**
-• JORC/SAMREC compliance
-• Competent Person sign-off required
-• Clear documentation of assumptions
-• Disclosure of limitations
-
-**Pro tip:** The generated report is a template. Always have a qualified CP review before public release!
-            """,
-            "next_step": "Download your report and have it reviewed by a Competent Person."
+        'building_surfaces': {
+            'what': "🏗️ Building interpolated surfaces...",
+            'why': "Surface interpolation creates continuous roof and floor surfaces from discrete drillhole points. We use Radial Basis Function (RBF) interpolation for geologically realistic results."
+        },
+        'calculating_spacing': {
+            'what': "📏 Calculating drillhole spacing...",
+            'why': "Drillhole spacing determines resource classification. Closer spacing means higher confidence in the geological interpretation, leading to better resource classifications (Measured vs Indicated vs Inferred)."
+        },
+        'calculating_volumes': {
+            'what': "📐 Calculating block volumes...",
+            'why': "Volume is calculated as Area × Thickness. We use the convex hull of drillhole locations to estimate the deposit area, then multiply by average seam thickness."
+        },
+        'calculating_tonnage': {
+            'what': "⚖️ Converting volume to tonnage...",
+            'why': "Tonnage = Volume × Specific Gravity. The specific gravity (density) varies by commodity - coal is lighter (~1.4 t/m³) while iron ore is heavier (~3.5 t/m³)."
+        },
+        'classifying_resources': {
+            'what': "🏷️ Classifying resources...",
+            'why': f"Classification follows {get_compliance_config(st.session_state.compliance_standard).name} guidelines. It reflects confidence level based on data density and geological understanding."
+        },
+        'generating_report': {
+            'what': "📄 Generating compliance report...",
+            'why': "The report follows regulatory requirements for public disclosure. It includes methodology, data summary, resource tables, and required disclaimers."
+        },
+        'running_audit': {
+            'what': "🔍 Running quality audit...",
+            'why': "Audits verify data quality and estimation validity. They help identify issues before finalizing your resource statement."
         }
     }
     
-    if stage in coaching_content:
-        content = coaching_content[stage]
+    if action in status_messages:
+        msg = status_messages[action]
+        
         st.markdown(f"""
-        <div class="coaching-card">
-            <div class="coaching-title">{content['title']}</div>
-            <div class="coaching-content">{content['content']}</div>
-            <div style="margin-top: 15px; padding-top: 15px; border-top: 1px solid rgba(200, 255, 0, 0.3);">
-                <strong style="color: #c8ff00;">Next Step:</strong> 
-                <span style="color: #c0c0c0;">{content['next_step']}</span>
+        <div class="status-panel">
+            <div class="status-what">{msg['what']}</div>
+            {f'<div style="color: #888; font-size: 0.85rem; margin-top: 5px;">{details}</div>' if details else ''}
+            {f'<div class="status-why">💡 <strong>Why?</strong> {msg["why"]}</div>' if st.session_state.mode == "beginner" else ''}
+        </div>
+        """, unsafe_allow_html=True)
+
+
+# =============================================================================
+# PROGRESS BAR
+# =============================================================================
+def render_progress_bar(progress: int, label: str = ""):
+    """Render a progress bar with percentage."""
+    st.markdown(f"""
+    <div class="progress-container">
+        <div class="progress-bar" style="width: {progress}%;">
+            {progress}% {label}
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+
+# =============================================================================
+# COACHING PANEL
+# =============================================================================
+def render_coaching_panel(stage: str):
+    """Render contextual coaching for the current stage."""
+    
+    coaching = {
+        'data_management': {
+            'title': '🎓 Data Management Coaching',
+            'what': 'Loading and validating your drillhole data files.',
+            'why': 'Quality data is the foundation of reliable resource estimates. Errors here propagate through the entire workflow.',
+            'key_points': [
+                'Upload separate files: Collar (locations), Lithology (geology), Survey (deviation), Assay (grades)',
+                'Verify coordinates are in a consistent projection',
+                'Check that From < To for all intervals',
+                'Look for missing values or duplicates'
+            ],
+            'tip': 'Run the Data Audit before proceeding to catch issues early!'
+        },
+        'geological_modelling': {
+            'title': '🎓 Geological Modelling Coaching',
+            'what': 'Creating a 3D representation of your deposit.',
+            'why': 'The geological model defines the shape and extent of your resource. Poor modelling leads to over or under-estimation.',
+            'key_points': [
+                'Implicit surfaces are mathematical surfaces fitted through your data',
+                'RBF interpolation creates smooth, geologically realistic surfaces',
+                'Cross-sections help validate your model',
+                'Use polygons and strings to constrain the model'
+            ],
+            'tip': 'Rotate the 3D model to view from different angles!'
+        },
+        'resource_estimation': {
+            'title': '🎓 Resource Estimation Coaching',
+            'what': 'Calculating tonnage and classifying your resource.',
+            'why': 'This is the core deliverable - the numbers that drive investment and mining decisions.',
+            'key_points': [
+                'Tonnage = Volume × Specific Gravity',
+                'MEASURED: <250m spacing (highest confidence)',
+                'INDICATED: 250-500m spacing (reasonable confidence)',
+                'INFERRED: >500m spacing (lower confidence)'
+            ],
+            'tip': 'Verify your specific gravity value is appropriate for your commodity!'
+        },
+        'report_generation': {
+            'title': '🎓 Report Generation Coaching',
+            'what': 'Creating a compliance-formatted resource statement.',
+            'why': 'Reports communicate your findings to stakeholders and must meet regulatory standards.',
+            'key_points': [
+                f'{get_compliance_config(st.session_state.compliance_standard).name} compliance required',
+                f'{get_compliance_config(st.session_state.compliance_standard).competent_person_title} sign-off needed',
+                'Clear documentation of assumptions',
+                'Disclosure of limitations'
+            ],
+            'tip': 'The generated report is a template - always have a CP review before release!'
+        }
+    }
+    
+    if stage in coaching:
+        c = coaching[stage]
+        
+        st.markdown(f"""
+        <div class="coaching-panel">
+            <div class="coaching-title">{c['title']}</div>
+            <div style="margin-bottom: 12px;">
+                <strong style="color: #c8ff00;">What you're doing:</strong>
+                <span style="color: #ccc;"> {c['what']}</span>
+            </div>
+            <div style="margin-bottom: 12px;">
+                <strong style="color: #00c8ff;">Why it matters:</strong>
+                <span style="color: #ccc;"> {c['why']}</span>
+            </div>
+            <div style="margin-bottom: 12px;">
+                <strong style="color: #fff;">Key Points:</strong>
+                <ul style="color: #aaa; margin: 8px 0; padding-left: 20px;">
+                    {''.join(f'<li>{p}</li>' for p in c['key_points'])}
+                </ul>
+            </div>
+            <div style="background: rgba(200, 255, 0, 0.1); padding: 10px; border-radius: 8px; margin-top: 10px;">
+                💡 <strong style="color: #c8ff00;">Pro Tip:</strong>
+                <span style="color: #ccc;"> {c['tip']}</span>
             </div>
         </div>
         """, unsafe_allow_html=True)
 
 
-def render_quick_help(topic: str):
-    """Render quick help tooltips."""
-    help_topics = {
-        "specific_gravity": "Specific Gravity (SG) is the density of the material in tonnes per cubic meter. Typical values: Coal (1.3-1.6), Iron Ore (3.0-4.5), Chrome (4.0-4.5)",
-        "classification": "Resource classification reflects confidence level based on data density. Higher drillhole density = higher confidence = better classification.",
-        "thickness": "Seam thickness is calculated as To - From depth. Average thickness is used for volume calculations.",
-        "tonnage": "Tonnage = Volume × Specific Gravity. This represents the total mass of material in the deposit."
+# =============================================================================
+# CHAT INTERFACE
+# =============================================================================
+def render_chat_interface():
+    """Render the AI assistant chat interface."""
+    
+    st.markdown("### 💬 StratAI Assistant")
+    
+    # Input mode toggle
+    col1, col2 = st.columns(2)
+    with col1:
+        input_mode = st.radio("Input Mode", ["Text", "Voice"], horizontal=True, label_visibility="collapsed")
+    
+    # Chat history display
+    st.markdown('<div class="chat-container">', unsafe_allow_html=True)
+    
+    for msg in st.session_state.chat_history[-10:]:  # Show last 10 messages
+        if msg['role'] == 'user':
+            st.markdown(f"""
+            <div class="chat-message user-message">
+                <strong>👤 You:</strong> {msg['content']}
+            </div>
+            """, unsafe_allow_html=True)
+        else:
+            st.markdown(f"""
+            <div class="chat-message assistant-message">
+                <strong>🤖 Assistant:</strong> {msg['content']}
+            </div>
+            """, unsafe_allow_html=True)
+    
+    st.markdown('</div>', unsafe_allow_html=True)
+    
+    # Input area
+    if input_mode == "Text":
+        col1, col2 = st.columns([4, 1])
+        with col1:
+            user_input = st.text_input("Ask a question...", key="chat_input", label_visibility="collapsed")
+        with col2:
+            send_btn = st.button("Send", key="chat_send", use_container_width=True)
+        
+        if send_btn and user_input:
+            process_chat_message(user_input)
+    else:
+        st.info("🎤 Voice input: Click the microphone button and speak your question.")
+        if st.button("🎤 Start Voice Input", use_container_width=True):
+            st.warning("Voice input requires browser microphone access. Please use text input for now.")
+
+
+def process_chat_message(message: str):
+    """Process a chat message and generate response."""
+    
+    # Add user message
+    st.session_state.chat_history.append({'role': 'user', 'content': message})
+    
+    # Get data context
+    dm = st.session_state.data_manager
+    df = dm.merged_data if dm and dm.merged_data is not None else None
+    
+    # Process commands
+    response = ""
+    message_lower = message.lower()
+    
+    if "filter" in message_lower:
+        # Parse filter command
+        if df is not None:
+            try:
+                # Simple filter parsing
+                if "thickness" in message_lower and ">" in message:
+                    value = float(message.split(">")[-1].strip().split()[0])
+                    if 'Thickness' in df.columns:
+                        filtered = df[df['Thickness'] > value]
+                        st.session_state.filters['thickness_gt'] = value
+                        response = f"✅ Filtered data to {len(filtered)} records where Thickness > {value}m"
+                    else:
+                        response = "⚠️ Thickness column not found in data"
+                else:
+                    response = "I can help you filter data. Try: 'Filter by Thickness > 2' or 'Filter by Lithology = COAL'"
+            except:
+                response = "I couldn't parse that filter. Try: 'Filter by Thickness > 2'"
+        else:
+            response = "Please load data first before filtering."
+    
+    elif "reset" in message_lower and "filter" in message_lower:
+        st.session_state.filters = {}
+        response = "✅ All filters have been reset."
+    
+    elif "highlight" in message_lower:
+        if df is not None and 'Lithology' in df.columns:
+            seams = df['Lithology'].unique().tolist()
+            for seam in seams:
+                if seam.lower() in message_lower:
+                    st.session_state.highlight_filter = seam
+                    response = f"✅ Highlighting {seam} in the visualization."
+                    break
+            else:
+                response = f"Available seams: {', '.join(seams)}"
+        else:
+            response = "Please load data first."
+    
+    elif "statistics" in message_lower or "stats" in message_lower:
+        if df is not None:
+            response = f"📊 **Data Statistics:**\n"
+            response += f"- Total records: {len(df)}\n"
+            if 'HoleID' in df.columns:
+                response += f"- Drillholes: {df['HoleID'].nunique()}\n"
+            if 'Thickness' in df.columns:
+                response += f"- Avg thickness: {df['Thickness'].mean():.2f}m\n"
+                response += f"- Max thickness: {df['Thickness'].max():.2f}m\n"
+        else:
+            response = "Please load data first."
+    
+    elif "help" in message_lower:
+        response = """**Available Commands:**
+- `Filter by Thickness > X` - Filter data by thickness
+- `Reset all filters` - Clear all filters
+- `Highlight SEAM_NAME` - Highlight a seam in 3D view
+- `Show statistics` - Display data summary
+- `What is [term]?` - Get explanation of a term
+- Ask any question about resource estimation!"""
+    
+    else:
+        # General question - use AI if available
+        if st.session_state.ai_assistant:
+            response = st.session_state.ai_assistant.process_query(message, df)
+        else:
+            response = "I'm here to help with resource estimation. Try asking about data validation, geological modelling, or resource classification!"
+    
+    # Add assistant response
+    st.session_state.chat_history.append({'role': 'assistant', 'content': response})
+    st.rerun()
+
+
+# =============================================================================
+# COMMAND PANEL
+# =============================================================================
+def render_command_panel():
+    """Render the command panel with stage-specific actions."""
+    
+    st.markdown("### ⚡ Quick Actions")
+    
+    stage = st.session_state.current_stage
+    
+    commands = {
+        'data_management': [
+            ("📊 Load Demo Data", "load_demo"),
+            ("✅ Validate Data", "validate"),
+            ("🔗 Merge Files", "merge"),
+            ("🔍 Audit Data", "audit_data")
+        ],
+        'geological_modelling': [
+            ("🗺️ Build 3D Model", "build_model"),
+            ("📐 Cross Section", "cross_section"),
+            ("🎨 Thickness Map", "thickness_map"),
+            ("🔍 Audit Model", "audit_model")
+        ],
+        'resource_estimation': [
+            ("📊 Calculate Tonnage", "calculate"),
+            ("🏷️ Classify Resources", "classify"),
+            ("📈 View Statistics", "statistics"),
+            ("🔍 Audit Estimate", "audit_estimate")
+        ],
+        'report_generation': [
+            ("📝 Edit Report", "edit_report"),
+            ("👁️ Preview Report", "preview"),
+            ("📄 Export Word", "export_word"),
+            ("📑 Export PDF", "export_pdf")
+        ]
     }
     
-    if topic in help_topics:
-        return help_topics[topic]
-    return ""
+    if stage in commands:
+        for label, action in commands[stage]:
+            if st.button(label, key=f"cmd_{action}", use_container_width=True):
+                handle_command(action)
 
 
-# =============================================================================
-# DATA FUNCTIONS
-# =============================================================================
+def handle_command(action: str):
+    """Handle command panel actions."""
+    
+    if action == "load_demo":
+        load_demo_data()
+    elif action == "validate":
+        st.session_state.current_action = 'validating_data'
+    elif action.startswith("audit"):
+        st.session_state.current_action = 'running_audit'
+    # Add more action handlers as needed
 
-def create_sample_data():
-    """Create comprehensive sample drillhole data for demonstration."""
+
+def load_demo_data():
+    """Load demo drillhole data."""
+    
+    if st.session_state.data_manager is None:
+        st.session_state.data_manager = DataManager()
+    
+    dm = st.session_state.data_manager
+    
+    # Generate demo data
     np.random.seed(42)
-    data = []
-    hole_id = 1
+    n_holes = 25
     
-    x_base = np.linspace(1000, 3000, 5)
-    y_base = np.linspace(1000, 3000, 5)
+    demo_data = {
+        'HoleID': [f'DH{i:03d}' for i in range(1, n_holes + 1)],
+        'X': np.random.uniform(1000, 5000, n_holes),
+        'Y': np.random.uniform(1000, 5000, n_holes),
+        'Z': np.random.uniform(100, 200, n_holes),
+        'From': np.random.uniform(50, 100, n_holes),
+        'To': np.random.uniform(100, 150, n_holes),
+        'Lithology': np.random.choice([st.session_state.commodity.upper().replace(' ', '_')], n_holes),
+        'Quality': np.random.uniform(20, 80, n_holes)
+    }
     
-    for x in x_base:
-        for y in y_base:
-            x_pos = x + np.random.uniform(-50, 50)
-            y_pos = y + np.random.uniform(-50, 50)
-            z_collar = 500 + 0.05 * (x_pos - 2000) + 0.03 * (y_pos - 2000) + np.random.uniform(-10, 10)
+    demo_data['Thickness'] = np.array(demo_data['To']) - np.array(demo_data['From'])
+    demo_data['Roof_Elevation'] = np.array(demo_data['Z']) - np.array(demo_data['From'])
+    demo_data['Floor_Elevation'] = np.array(demo_data['Z']) - np.array(demo_data['To'])
+    
+    dm.merged_data = pd.DataFrame(demo_data)
+    st.session_state.stage_status['data_management'] = 'completed'
+    st.success("✅ Demo data loaded successfully!")
+    st.rerun()
+
+
+# =============================================================================
+# PROCESS FLOW (Right Side)
+# =============================================================================
+def render_process_flow():
+    """Render the process flow visualization."""
+    
+    st.markdown("### 📍 Process Flow")
+    
+    stages = [
+        ('data_management', 'Data Management'),
+        ('geological_modelling', 'Geological Modelling'),
+        ('resource_estimation', 'Resource Estimation'),
+        ('report_generation', 'Report Generation')
+    ]
+    
+    for i, (stage_id, title) in enumerate(stages):
+        status = st.session_state.stage_status[stage_id]
+        is_current = st.session_state.current_stage == stage_id
+        
+        if status == 'completed':
+            icon = "✓"
+            number_class = "completed"
+        elif is_current:
+            icon = str(i + 1)
+            number_class = "current"
+        else:
+            icon = str(i + 1)
+            number_class = "pending"
+        
+        st.markdown(f"""
+        <div class="process-step {'current' if is_current else ''}">
+            <div class="step-number {number_class}">{icon}</div>
+            <div>
+                <div style="color: white; font-weight: 500;">{title}</div>
+                <div style="color: #888; font-size: 0.75rem;">
+                    {'✅ Completed' if status == 'completed' else '🔄 In Progress' if is_current else '⏳ Pending'}
+                </div>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+
+# =============================================================================
+# DATA MANAGEMENT STAGE
+# =============================================================================
+def render_data_management():
+    """Render the Data Management stage."""
+    
+    st.markdown("## 📁 Data Management")
+    
+    # Coaching
+    if st.session_state.mode == 'beginner' and st.session_state.show_coaching:
+        render_coaching_panel('data_management')
+    
+    # Initialize data manager
+    if st.session_state.data_manager is None:
+        st.session_state.data_manager = DataManager()
+    
+    dm = st.session_state.data_manager
+    
+    # File upload tabs
+    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+        "📍 Collar", "🪨 Lithology", "📐 Survey", "🧪 Assay", "📏 Structure", "📊 Merged Data"
+    ])
+    
+    with tab1:
+        st.markdown("**Collar File** - Drillhole locations and depths")
+        collar_file = st.file_uploader("Upload Collar CSV", type=['csv'], key="collar_upload")
+        if collar_file:
+            dm.collar_data = pd.read_csv(collar_file)
+            st.success(f"✅ Loaded {len(dm.collar_data)} collar records")
+            st.dataframe(dm.collar_data.head(), use_container_width=True)
+    
+    with tab2:
+        st.markdown("**Lithology File** - Geological intervals")
+        lith_file = st.file_uploader("Upload Lithology CSV", type=['csv'], key="lith_upload")
+        if lith_file:
+            dm.lithology_data = pd.read_csv(lith_file)
+            st.success(f"✅ Loaded {len(dm.lithology_data)} lithology records")
+            st.dataframe(dm.lithology_data.head(), use_container_width=True)
+    
+    with tab3:
+        st.markdown("**Survey File** - Drillhole deviation")
+        survey_file = st.file_uploader("Upload Survey CSV", type=['csv'], key="survey_upload")
+        if survey_file:
+            dm.survey_data = pd.read_csv(survey_file)
+            st.success(f"✅ Loaded {len(dm.survey_data)} survey records")
+    
+    with tab4:
+        st.markdown("**Assay File** - Sample grades/quality")
+        assay_file = st.file_uploader("Upload Assay CSV", type=['csv'], key="assay_upload")
+        if assay_file:
+            dm.assay_data = pd.read_csv(assay_file)
+            st.success(f"✅ Loaded {len(dm.assay_data)} assay records")
+    
+    with tab5:
+        st.markdown("**Structure File** - Polygons and strings (DXF supported)")
+        struct_file = st.file_uploader("Upload Structure file", type=['csv', 'dxf'], key="struct_upload")
+        if struct_file:
+            st.info("Structure file uploaded - DXF parsing available")
+    
+    with tab6:
+        st.markdown("**Merged Data Preview**")
+        if dm.merged_data is not None:
+            st.dataframe(dm.merged_data, use_container_width=True)
             
-            # Coal Seam 1
-            from_1 = 20 + np.random.uniform(-2, 2)
-            to_1 = from_1 + 3 + np.random.uniform(-0.5, 0.5)
-            data.append([f"DH{hole_id:03d}", x_pos, y_pos, z_collar, from_1, to_1, "COAL_SEAM_1"])
-            
-            # Interburden
-            from_ib = to_1
-            to_ib = from_ib + 15 + np.random.uniform(-2, 2)
-            data.append([f"DH{hole_id:03d}", x_pos, y_pos, z_collar, from_ib, to_ib, "SANDSTONE"])
-            
-            # Coal Seam 2
-            from_2 = to_ib
-            to_2 = from_2 + 5 + np.random.uniform(-0.8, 0.8)
-            data.append([f"DH{hole_id:03d}", x_pos, y_pos, z_collar, from_2, to_2, "COAL_SEAM_2"])
-            
-            # Coal Seam 3
-            from_3 = to_2 + 8 + np.random.uniform(-1, 1)
-            to_3 = from_3 + 2.5 + np.random.uniform(-0.3, 0.3)
-            data.append([f"DH{hole_id:03d}", x_pos, y_pos, z_collar, from_3, to_3, "COAL_SEAM_3"])
-            
-            # Iron Ore
-            from_fe = to_3 + 5 + np.random.uniform(-1, 1)
-            to_fe = from_fe + 4 + np.random.uniform(-0.5, 0.5)
-            data.append([f"DH{hole_id:03d}", x_pos, y_pos, z_collar, from_fe, to_fe, "IRON_ORE"])
-            
-            # Chrome
-            from_cr = to_fe + 3 + np.random.uniform(-0.5, 0.5)
-            to_cr = from_cr + 2 + np.random.uniform(-0.3, 0.3)
-            data.append([f"DH{hole_id:03d}", x_pos, y_pos, z_collar, from_cr, to_cr, "CHROME"])
-            
-            hole_id += 1
+            col1, col2, col3 = st.columns(3)
+            with col1:
+                st.metric("Total Records", len(dm.merged_data))
+            with col2:
+                if 'HoleID' in dm.merged_data.columns:
+                    st.metric("Drillholes", dm.merged_data['HoleID'].nunique())
+            with col3:
+                if 'Thickness' in dm.merged_data.columns:
+                    st.metric("Avg Thickness", f"{dm.merged_data['Thickness'].mean():.2f} m")
+        else:
+            st.info("No data loaded yet. Upload files or load demo data.")
+            if st.button("📊 Load Demo Data", type="primary", use_container_width=True):
+                load_demo_data()
     
-    df = pd.DataFrame(data, columns=['HoleID', 'X', 'Y', 'Z', 'From', 'To', 'Lithology'])
-    return df
-
-
-def calculate_drillhole_spacing(df):
-    """Calculate average distance between drillholes."""
-    collars = df.groupby('HoleID')[['X', 'Y']].first().values
+    # Navigation
+    st.markdown("---")
+    col1, col2, col3 = st.columns([1, 2, 1])
     
-    if len(collars) < 2:
-        return 0
+    with col3:
+        if dm.merged_data is not None and len(dm.merged_data) > 0:
+            if st.button("Continue to Geological Modelling →", type="primary", use_container_width=True):
+                st.session_state.stage_status['data_management'] = 'completed'
+                st.session_state.current_stage = 'geological_modelling'
+                st.rerun()
+
+
+# =============================================================================
+# GEOLOGICAL MODELLING STAGE
+# =============================================================================
+def render_geological_modelling():
+    """Render the Geological Modelling stage."""
     
-    distances = distance.pdist(collars)
-    dist_matrix = distance.squareform(distances)
-    np.fill_diagonal(dist_matrix, np.inf)
-    nearest_distances = np.min(dist_matrix, axis=1)
+    st.markdown("## 🗺️ Geological Modelling")
     
-    return np.mean(nearest_distances)
-
-
-def classify_resource(avg_distance):
-    """Classify resources based on drillhole spacing."""
-    if avg_distance < 250:
-        return "MEASURED", "#00c853"
-    elif avg_distance <= 500:
-        return "INDICATED", "#c8ff00"
-    else:
-        return "INFERRED", "#ff9800"
-
-
-def interpolate_surface(x, y, z, grid_resolution=50):
-    """Interpolate a surface from scattered data."""
-    xi = np.linspace(x.min(), x.max(), grid_resolution)
-    yi = np.linspace(y.min(), y.max(), grid_resolution)
-    xi, yi = np.meshgrid(xi, yi)
+    dm = st.session_state.data_manager
+    if dm is None or dm.merged_data is None:
+        st.warning("⚠️ Please complete Data Management first")
+        return
     
-    try:
-        zi = griddata((x, y), z, (xi, yi), method='cubic')
-        zi_linear = griddata((x, y), z, (xi, yi), method='linear')
-        zi = np.where(np.isnan(zi), zi_linear, zi)
-    except:
-        zi = griddata((x, y), z, (xi, yi), method='linear')
+    df = dm.merged_data
     
-    return xi, yi, zi
+    # Coaching
+    if st.session_state.mode == 'beginner' and st.session_state.show_coaching:
+        render_coaching_panel('geological_modelling')
+    
+    # Controls and visualization
+    col1, col2 = st.columns([3, 1])
+    
+    with col2:
+        st.markdown("### ⚙️ Model Controls")
+        
+        # Seam selection
+        if 'Lithology' in df.columns:
+            seams = df['Lithology'].unique().tolist()
+            selected_seam = st.selectbox("Select Seam/Unit", seams, key="model_seam")
+            st.session_state.selected_seam = selected_seam
+        
+        # Visualization options
+        st.markdown("**Display Options:**")
+        show_drillholes = st.checkbox("Show Drillholes", value=True)
+        show_surfaces = st.checkbox("Show Surfaces", value=True)
+        show_labels = st.checkbox("Show Labels", value=False)
+        z_exag = st.slider("Z Exaggeration", 0.5, 5.0, 1.0)
+        
+        # Visualization toggle
+        st.session_state.show_visualization = st.checkbox("Enable 3D View", value=True)
+    
+    with col1:
+        if st.session_state.show_visualization:
+            # Build 3D model
+            fig = create_3d_model(df, selected_seam, show_drillholes, show_surfaces, z_exag)
+            st.plotly_chart(fig, use_container_width=True, config={'displayModeBar': True})
+        
+        # View tabs
+        tab1, tab2, tab3 = st.tabs(["🗺️ 3D Model", "📐 Cross Section", "🎨 Thickness Map"])
+        
+        with tab2:
+            if 'Y' in df.columns:
+                y_vals = df['Y'].values
+                section_y = st.slider("Section Y", float(y_vals.min()), float(y_vals.max()), float(np.mean(y_vals)))
+                fig = create_cross_section(df, section_y)
+                st.plotly_chart(fig, use_container_width=True)
+        
+        with tab3:
+            if 'Thickness' in df.columns:
+                fig = create_thickness_map(df)
+                st.plotly_chart(fig, use_container_width=True)
+    
+    # Navigation
+    st.markdown("---")
+    col1, col2, col3 = st.columns([1, 2, 1])
+    
+    with col1:
+        if st.button("← Back to Data Management", use_container_width=True):
+            st.session_state.current_stage = 'data_management'
+            st.rerun()
+    
+    with col3:
+        if st.button("Continue to Resource Estimation →", type="primary", use_container_width=True):
+            st.session_state.stage_status['geological_modelling'] = 'completed'
+            st.session_state.current_stage = 'resource_estimation'
+            st.rerun()
 
 
-def create_3d_model(df, seam_df, seam_name, show_implicit=True):
-    """Create enhanced 3D geological model with South32 styling."""
+def create_3d_model(df, seam_name, show_drillholes=True, show_surfaces=True, z_exag=1.0):
+    """Create 3D geological model visualization."""
+    
     fig = go.Figure()
     
-    # Drillhole collars
-    collars = df.groupby('HoleID')[['X', 'Y', 'Z']].first().reset_index()
+    # Filter to selected seam
+    if seam_name and 'Lithology' in df.columns:
+        seam_df = df[df['Lithology'] == seam_name]
+    else:
+        seam_df = df
     
-    fig.add_trace(go.Scatter3d(
-        x=collars['X'],
-        y=collars['Y'],
-        z=collars['Z'],
-        mode='markers',
-        marker=dict(size=6, color='#c8ff00', symbol='diamond'),
-        name='Drillhole Collars',
-        hovertemplate='<b>%{text}</b><br>X: %{x:.0f}<br>Y: %{y:.0f}<br>Z: %{z:.0f}<extra></extra>',
-        text=collars['HoleID']
-    ))
+    # Add drillhole traces
+    if show_drillholes and len(seam_df) > 0:
+        for hole_id in seam_df['HoleID'].unique()[:50]:  # Limit for performance
+            hole_data = seam_df[seam_df['HoleID'] == hole_id]
+            
+            if len(hole_data) > 0:
+                x = hole_data['X'].values[0]
+                y = hole_data['Y'].values[0]
+                z_top = hole_data['Z'].values[0] * z_exag
+                z_bottom = (hole_data['Z'].values[0] - hole_data['To'].values[0]) * z_exag
+                
+                fig.add_trace(go.Scatter3d(
+                    x=[x, x], y=[y, y], z=[z_top, z_bottom],
+                    mode='lines',
+                    line=dict(color='#c8ff00', width=3),
+                    name=hole_id,
+                    showlegend=False
+                ))
     
-    # Drillhole traces
-    for hole_id in df['HoleID'].unique():
-        hole_data = df[df['HoleID'] == hole_id].iloc[0]
-        max_depth = df[df['HoleID'] == hole_id]['To'].max()
-        
-        fig.add_trace(go.Scatter3d(
-            x=[hole_data['X'], hole_data['X']],
-            y=[hole_data['Y'], hole_data['Y']],
-            z=[hole_data['Z'], hole_data['Z'] - max_depth],
-            mode='lines',
-            line=dict(color='#4a4a4a', width=2),
-            showlegend=False,
-            hoverinfo='skip'
-        ))
+    # Add interpolated surface
+    if show_surfaces and len(seam_df) >= 4:
+        try:
+            x = seam_df['X'].values
+            y = seam_df['Y'].values
+            z = seam_df['Roof_Elevation'].values * z_exag if 'Roof_Elevation' in seam_df.columns else seam_df['Z'].values * z_exag
+            
+            # Create grid
+            xi = np.linspace(x.min(), x.max(), 30)
+            yi = np.linspace(y.min(), y.max(), 30)
+            xi, yi = np.meshgrid(xi, yi)
+            
+            # Interpolate
+            zi = griddata((x, y), z, (xi, yi), method='cubic')
+            
+            fig.add_trace(go.Surface(
+                x=xi, y=yi, z=zi,
+                colorscale='Viridis',
+                opacity=0.7,
+                name='Roof Surface',
+                showscale=True,
+                colorbar=dict(title='Elevation (m)')
+            ))
+        except Exception as e:
+            pass
     
-    # Seam intersections
-    if len(seam_df) > 0:
-        seam_df = seam_df.copy()
-        seam_df['Roof_Elevation'] = seam_df['Z'] - seam_df['From']
-        seam_df['Floor_Elevation'] = seam_df['Z'] - seam_df['To']
-        seam_df['Thickness'] = seam_df['To'] - seam_df['From']
-        seam_df['Mid_Elevation'] = (seam_df['Roof_Elevation'] + seam_df['Floor_Elevation']) / 2
-        
+    # Add seam intersections as markers
+    if 'Thickness' in seam_df.columns:
         fig.add_trace(go.Scatter3d(
             x=seam_df['X'],
             y=seam_df['Y'],
-            z=seam_df['Mid_Elevation'],
+            z=seam_df['Z'] * z_exag,
             mode='markers',
             marker=dict(
                 size=8,
                 color=seam_df['Thickness'],
-                colorscale=[[0, '#1a1a1a'], [0.5, '#c8ff00'], [1, '#00c853']],
-                colorbar=dict(title='Thickness (m)', tickfont=dict(color='white')),
-                showscale=True
+                colorscale='YlOrRd',
+                colorbar=dict(title='Thickness (m)', x=1.1)
             ),
-            name=f'{seam_name} Intersections',
-            hovertemplate='<b>%{text}</b><br>Thickness: %{marker.color:.2f}m<extra></extra>',
-            text=seam_df['HoleID']
+            name='Intersections'
         ))
-        
-        # Implicit surfaces
-        if show_implicit and len(seam_df) >= 4:
-            try:
-                # Roof surface
-                xi, yi, zi_roof = interpolate_surface(
-                    seam_df['X'].values,
-                    seam_df['Y'].values,
-                    seam_df['Roof_Elevation'].values
-                )
-                
-                fig.add_trace(go.Surface(
-                    x=xi, y=yi, z=zi_roof,
-                    colorscale=[[0, 'rgba(100,100,100,0.6)'], [1, 'rgba(150,150,150,0.6)']],
-                    showscale=False,
-                    name=f'{seam_name} Roof',
-                    opacity=0.5,
-                    hoverinfo='skip'
-                ))
-                
-                # Floor surface
-                xi, yi, zi_floor = interpolate_surface(
-                    seam_df['X'].values,
-                    seam_df['Y'].values,
-                    seam_df['Floor_Elevation'].values
-                )
-                
-                fig.add_trace(go.Surface(
-                    x=xi, y=yi, z=zi_floor,
-                    colorscale=[[0, 'rgba(80,60,40,0.6)'], [1, 'rgba(120,90,60,0.6)']],
-                    showscale=False,
-                    name=f'{seam_name} Floor',
-                    opacity=0.5,
-                    hoverinfo='skip'
-                ))
-            except Exception as e:
-                pass
     
-    # Layout with South32 dark theme
     fig.update_layout(
         scene=dict(
-            xaxis=dict(
-                title='Easting (m)',
-                backgroundcolor='#1a1a1a',
-                gridcolor='#3a3a3a',
-                showbackground=True,
-                color='#a0a0a0'
-            ),
-            yaxis=dict(
-                title='Northing (m)',
-                backgroundcolor='#1a1a1a',
-                gridcolor='#3a3a3a',
-                showbackground=True,
-                color='#a0a0a0'
-            ),
-            zaxis=dict(
-                title='Elevation (m)',
-                backgroundcolor='#1a1a1a',
-                gridcolor='#3a3a3a',
-                showbackground=True,
-                color='#a0a0a0'
-            ),
-            bgcolor='#0d0d0d'
+            xaxis_title='Easting (m)',
+            yaxis_title='Northing (m)',
+            zaxis_title='Elevation (m)',
+            bgcolor='#1a1a1a',
+            xaxis=dict(backgroundcolor='#1a1a1a', gridcolor='#333'),
+            yaxis=dict(backgroundcolor='#1a1a1a', gridcolor='#333'),
+            zaxis=dict(backgroundcolor='#1a1a1a', gridcolor='#333')
         ),
-        paper_bgcolor='#0d0d0d',
-        plot_bgcolor='#0d0d0d',
-        font=dict(color='#ffffff', family='Inter'),
-        legend=dict(
-            bgcolor='rgba(26, 26, 26, 0.9)',
-            bordercolor='#3a3a3a',
-            borderwidth=1,
-            font=dict(color='#ffffff')
-        ),
+        paper_bgcolor='#1a1a1a',
+        plot_bgcolor='#1a1a1a',
+        font=dict(color='white'),
         margin=dict(l=0, r=0, t=30, b=0),
-        height=600
+        title=dict(text=f'3D Geological Model - {seam_name}', font=dict(color='#c8ff00'))
     )
     
     return fig
 
 
-def create_cross_section(df, seam_df, seam_name, section_y, tolerance=200):
-    """Create 2D cross-section with South32 styling."""
-    section_data = seam_df[abs(seam_df['Y'] - section_y) < tolerance].copy()
-    section_data = section_data.sort_values('X')
+def create_cross_section(df, section_y, tolerance=100):
+    """Create a 2D cross-section at specified Y coordinate."""
+    
+    # Filter data near section line
+    section_df = df[(df['Y'] >= section_y - tolerance) & (df['Y'] <= section_y + tolerance)]
     
     fig = go.Figure()
     
-    # Drillholes near section
-    all_section = df[abs(df['Y'] - section_y) < tolerance]
-    unique_holes = all_section.groupby('HoleID').first().reset_index()
-    
-    for _, hole in unique_holes.iterrows():
-        hole_data = all_section[all_section['HoleID'] == hole['HoleID']]
-        max_depth = hole_data['To'].max()
-        
-        fig.add_trace(go.Scatter(
-            x=[hole['X'], hole['X']],
-            y=[hole['Z'], hole['Z'] - max_depth],
-            mode='lines',
-            line=dict(color='#4a4a4a', width=2),
-            name=hole['HoleID'],
-            showlegend=False
-        ))
-    
-    # Seam intervals
-    if len(section_data) > 0:
-        fig.add_trace(go.Scatter(
-            x=section_data['X'],
-            y=section_data['Roof_Elevation'],
-            mode='lines+markers',
-            line=dict(color='#c8ff00', width=3),
-            marker=dict(size=8, color='#c8ff00'),
-            name=f'{seam_name} Roof'
-        ))
-        
-        fig.add_trace(go.Scatter(
-            x=section_data['X'],
-            y=section_data['Floor_Elevation'],
-            mode='lines+markers',
-            line=dict(color='#00c853', width=3),
-            marker=dict(size=8, color='#00c853'),
-            name=f'{seam_name} Floor'
-        ))
-        
-        # Fill between
-        fig.add_trace(go.Scatter(
-            x=list(section_data['X']) + list(section_data['X'][::-1]),
-            y=list(section_data['Roof_Elevation']) + list(section_data['Floor_Elevation'][::-1]),
-            fill='toself',
-            fillcolor='rgba(200, 255, 0, 0.2)',
-            line=dict(color='rgba(0,0,0,0)'),
-            name=f'{seam_name} Seam',
-            showlegend=False
-        ))
+    if len(section_df) > 0:
+        # Plot drillhole traces
+        for hole_id in section_df['HoleID'].unique():
+            hole_data = section_df[section_df['HoleID'] == hole_id]
+            x = hole_data['X'].values[0]
+            z_top = hole_data['Z'].values[0]
+            z_bottom = z_top - hole_data['To'].values[0]
+            
+            fig.add_trace(go.Scatter(
+                x=[x, x], y=[z_top, z_bottom],
+                mode='lines',
+                line=dict(color='#c8ff00', width=4),
+                name=hole_id
+            ))
     
     fig.update_layout(
-        title=dict(text=f'Cross Section at Y = {section_y:.0f}m', font=dict(color='#ffffff')),
         xaxis_title='Easting (m)',
         yaxis_title='Elevation (m)',
-        paper_bgcolor='#0d0d0d',
+        paper_bgcolor='#1a1a1a',
         plot_bgcolor='#1a1a1a',
-        font=dict(color='#a0a0a0', family='Inter'),
-        legend=dict(bgcolor='rgba(26, 26, 26, 0.9)', bordercolor='#3a3a3a'),
-        xaxis=dict(gridcolor='#3a3a3a', zerolinecolor='#3a3a3a'),
-        yaxis=dict(gridcolor='#3a3a3a', zerolinecolor='#3a3a3a'),
-        height=400
+        font=dict(color='white'),
+        title=dict(text=f'Cross Section at Y = {section_y:.0f}m', font=dict(color='#c8ff00'))
     )
     
     return fig
 
 
-def create_thickness_map(seam_df, seam_name):
-    """Create thickness contour map with South32 styling."""
+def create_thickness_map(df):
+    """Create a thickness contour map."""
+    
     fig = go.Figure()
     
-    fig.add_trace(go.Contour(
-        x=seam_df['X'],
-        y=seam_df['Y'],
-        z=seam_df['Thickness'],
-        colorscale=[[0, '#1a1a1a'], [0.25, '#3a3a3a'], [0.5, '#c8ff00'], [0.75, '#00c853'], [1, '#00ff88']],
-        contours=dict(
-            showlabels=True,
-            labelfont=dict(size=10, color='white')
-        ),
-        colorbar=dict(title='Thickness (m)', tickfont=dict(color='white'))
-    ))
-    
-    fig.add_trace(go.Scatter(
-        x=seam_df['X'],
-        y=seam_df['Y'],
-        mode='markers',
-        marker=dict(size=10, color='#c8ff00', symbol='circle', line=dict(width=1, color='#ffffff')),
-        text=[f"{t:.2f}m" for t in seam_df['Thickness']],
-        hovertemplate='<b>%{text}</b><br>X: %{x:.0f}<br>Y: %{y:.0f}<extra></extra>',
-        name='Drillholes'
-    ))
+    if 'Thickness' in df.columns and len(df) >= 4:
+        fig.add_trace(go.Scatter(
+            x=df['X'],
+            y=df['Y'],
+            mode='markers',
+            marker=dict(
+                size=15,
+                color=df['Thickness'],
+                colorscale='YlOrRd',
+                colorbar=dict(title='Thickness (m)'),
+                line=dict(width=1, color='white')
+            ),
+            text=[f"Thickness: {t:.2f}m" for t in df['Thickness']],
+            hoverinfo='text'
+        ))
     
     fig.update_layout(
-        title=dict(text=f'{seam_name} Thickness Distribution', font=dict(color='#ffffff')),
         xaxis_title='Easting (m)',
         yaxis_title='Northing (m)',
-        paper_bgcolor='#0d0d0d',
+        paper_bgcolor='#1a1a1a',
         plot_bgcolor='#1a1a1a',
-        font=dict(color='#a0a0a0', family='Inter'),
-        xaxis=dict(gridcolor='#3a3a3a', scaleanchor='y'),
-        yaxis=dict(gridcolor='#3a3a3a'),
-        height=500
+        font=dict(color='white'),
+        title=dict(text='Thickness Distribution Map', font=dict(color='#c8ff00'))
     )
     
     return fig
 
 
-def generate_pdf_report(seam_name, tonnage, volume, avg_thickness, classification, 
-                       sg, avg_distance, df, audit_results=None):
-    """Generate professional PDF report."""
-    pdf = FPDF()
-    pdf.add_page()
-    pdf.set_auto_page_break(auto=True, margin=15)
+# =============================================================================
+# RESOURCE ESTIMATION STAGE
+# =============================================================================
+def render_resource_estimation():
+    """Render the Resource Estimation stage."""
     
-    # Header
-    pdf.set_font('Helvetica', 'B', 24)
-    pdf.set_text_color(200, 255, 0)
-    pdf.cell(0, 15, 'StratAI', ln=True, align='C')
+    st.markdown("## 📊 Resource Estimation")
     
-    pdf.set_font('Helvetica', '', 12)
-    pdf.set_text_color(160, 160, 160)
-    pdf.cell(0, 8, 'Professional Resource Estimation Report', ln=True, align='C')
-    pdf.cell(0, 6, f'Generated: {datetime.now().strftime("%Y-%m-%d %H:%M")}', ln=True, align='C')
+    dm = st.session_state.data_manager
+    if dm is None or dm.merged_data is None:
+        st.warning("⚠️ Please complete Data Management first")
+        return
     
-    pdf.ln(10)
+    df = dm.merged_data
     
-    # Resource Summary
-    pdf.set_font('Helvetica', 'B', 14)
-    pdf.set_text_color(200, 255, 0)
-    pdf.cell(0, 10, f'Resource Estimate: {seam_name}', ln=True)
+    # Coaching
+    if st.session_state.mode == 'beginner' and st.session_state.show_coaching:
+        render_coaching_panel('resource_estimation')
     
-    pdf.set_font('Helvetica', '', 10)
-    pdf.set_text_color(0, 0, 0)
+    # Parameters
+    col1, col2 = st.columns([2, 1])
     
-    # Table
-    pdf.set_fill_color(240, 240, 240)
-    pdf.set_font('Helvetica', 'B', 10)
-    pdf.cell(60, 8, 'Parameter', 1, 0, 'C', True)
-    pdf.cell(60, 8, 'Value', 1, 0, 'C', True)
-    pdf.cell(60, 8, 'Unit', 1, 1, 'C', True)
-    
-    pdf.set_font('Helvetica', '', 10)
-    data = [
-        ('Classification', classification, '-'),
-        ('Total Tonnage', f'{tonnage:,.0f}', 't'),
-        ('Total Volume', f'{volume:,.0f}', 'm3'),
-        ('Average Thickness', f'{avg_thickness:.2f}', 'm'),
-        ('Specific Gravity', f'{sg:.2f}', 't/m3'),
-        ('Drillhole Spacing', f'{avg_distance:.0f}', 'm'),
-        ('Number of Drillholes', f'{df["HoleID"].nunique()}', '-')
-    ]
-    
-    for row in data:
-        pdf.cell(60, 8, row[0], 1, 0, 'L')
-        pdf.cell(60, 8, row[1], 1, 0, 'C')
-        pdf.cell(60, 8, row[2], 1, 1, 'C')
-    
-    pdf.ln(10)
-    
-    # Audit Results
-    if audit_results:
-        pdf.set_font('Helvetica', 'B', 12)
-        pdf.set_text_color(200, 255, 0)
-        pdf.cell(0, 10, 'Quality Assessment', ln=True)
-        pdf.set_font('Helvetica', '', 10)
-        pdf.set_text_color(0, 0, 0)
+    with col2:
+        st.markdown("### ⚙️ Estimation Parameters")
         
-        for stage, result in audit_results.items():
-            if hasattr(result, 'score'):
-                pdf.cell(0, 6, f'{result.stage_name}: {result.score:.0f}% - {result.summary}', ln=True)
+        # Seam selection
+        if 'Lithology' in df.columns:
+            seams = df['Lithology'].unique().tolist()
+            selected_seam = st.selectbox("Select Seam/Unit", seams, key="est_seam")
+            seam_df = df[df['Lithology'] == selected_seam]
+        else:
+            seam_df = df
+            selected_seam = "Main Unit"
+        
+        # Specific gravity
+        default_sg = get_default_sg(st.session_state.commodity)
+        sg = st.number_input("Specific Gravity (t/m³)", 1.0, 10.0, default_sg, 0.1)
+        
+        # Calculate button
+        calculate_btn = st.button("📊 Calculate Resources", type="primary", use_container_width=True)
     
-    pdf.ln(5)
+    with col1:
+        if calculate_btn or st.session_state.estimation_results:
+            # Show progress
+            progress_placeholder = st.empty()
+            status_placeholder = st.empty()
+            
+            if calculate_btn:
+                steps = [
+                    ('calculating_spacing', 20),
+                    ('building_surfaces', 40),
+                    ('calculating_volumes', 60),
+                    ('calculating_tonnage', 80),
+                    ('classifying_resources', 100)
+                ]
+                
+                for action, progress in steps:
+                    with status_placeholder:
+                        render_status_panel(action)
+                    with progress_placeholder:
+                        render_progress_bar(progress)
+                    time.sleep(0.5)
+                
+                progress_placeholder.empty()
+                status_placeholder.empty()
+            
+            # Calculate results
+            results = calculate_resources(seam_df, sg, st.session_state.compliance_standard)
+            st.session_state.estimation_results = results
+            
+            # Display results
+            st.markdown("### 📈 Resource Estimate")
+            
+            col_a, col_b, col_c = st.columns(3)
+            with col_a:
+                st.metric("Classification", results['classification'])
+            with col_b:
+                st.metric("Total Tonnage", f"{results['tonnage']:,.0f} t")
+            with col_c:
+                st.metric("Avg Thickness", f"{results['avg_thickness']:.2f} m")
+            
+            col_d, col_e, col_f = st.columns(3)
+            with col_d:
+                st.metric("Volume", f"{results['volume']:,.0f} m³")
+            with col_e:
+                st.metric("Area", f"{results['area']/1e6:.2f} km²")
+            with col_f:
+                st.metric("Avg Spacing", f"{results['avg_spacing']:.0f} m")
+            
+            # Store for report
+            if st.session_state.report_data is None:
+                st.session_state.report_data = ReportData()
+            
+            rd = st.session_state.report_data
+            rd.total_tonnage = results['tonnage']
+            rd.total_volume = results['volume']
+            rd.avg_thickness = results['avg_thickness']
+            rd.avg_spacing = results['avg_spacing']
+            rd.classification = results['classification']
+            rd.total_drillholes = seam_df['HoleID'].nunique() if 'HoleID' in seam_df.columns else len(seam_df)
+            rd.commodity = st.session_state.commodity
+            rd.resource_estimates = [{
+                'classification': results['classification'],
+                'seam': selected_seam,
+                'tonnage': results['tonnage'],
+                'volume': results['volume'],
+                'thickness': results['avg_thickness']
+            }]
     
-    # Competent Person Statement
-    pdf.set_font('Helvetica', 'B', 12)
-    pdf.set_text_color(220, 53, 69)
-    pdf.cell(0, 10, 'COMPETENT PERSON STATEMENT', ln=True)
-    pdf.set_font('Helvetica', 'I', 9)
-    pdf.set_text_color(0, 0, 0)
-    pdf.multi_cell(0, 5,
-        'This report has been generated by StratAI v2.1. The information is based on input data and '
-        'standard methodologies. Validation by a registered Competent Person (JORC/SAMREC) is required '
-        'before public release or investment decisions.'
-    )
+    # Navigation
+    st.markdown("---")
+    col1, col2, col3 = st.columns([1, 2, 1])
     
-    pdf.ln(10)
-    pdf.set_font('Helvetica', '', 8)
-    pdf.set_text_color(128, 128, 128)
-    pdf.cell(0, 5, 'StratAI v2.1 - Professional Resource Estimation Solution', ln=True, align='C')
+    with col1:
+        if st.button("← Back to Geological Modelling", use_container_width=True):
+            st.session_state.current_stage = 'geological_modelling'
+            st.rerun()
     
-    return pdf.output()
+    with col3:
+        if st.button("Continue to Report Generation →", type="primary", use_container_width=True):
+            st.session_state.stage_status['resource_estimation'] = 'completed'
+            st.session_state.current_stage = 'report_generation'
+            st.rerun()
+
+
+def calculate_resources(df, sg, standard):
+    """Calculate resource estimates."""
+    
+    results = {}
+    
+    # Calculate spacing
+    if len(df) > 1 and 'X' in df.columns and 'Y' in df.columns:
+        coords = df[['X', 'Y']].values
+        distances = pdist(coords)
+        results['avg_spacing'] = np.mean(distances)
+    else:
+        results['avg_spacing'] = 1000
+    
+    # Classify
+    results['classification'] = classify_resource(results['avg_spacing'], standard)
+    
+    # Calculate thickness
+    if 'Thickness' in df.columns:
+        results['avg_thickness'] = df['Thickness'].mean()
+    else:
+        results['avg_thickness'] = 2.0
+    
+    # Calculate area
+    if len(df) >= 3 and 'X' in df.columns and 'Y' in df.columns:
+        try:
+            hull = ConvexHull(df[['X', 'Y']].values)
+            results['area'] = hull.volume
+        except:
+            results['area'] = (df['X'].max() - df['X'].min()) * (df['Y'].max() - df['Y'].min())
+    else:
+        results['area'] = 1000000
+    
+    # Calculate volume and tonnage
+    results['volume'] = results['area'] * results['avg_thickness']
+    results['tonnage'] = results['volume'] * sg
+    
+    return results
+
+
+# =============================================================================
+# REPORT GENERATION STAGE
+# =============================================================================
+def render_report_generation():
+    """Render the Report Generation stage."""
+    
+    st.markdown("## 📝 Report Generation")
+    
+    if st.session_state.report_data is None:
+        st.session_state.report_data = ReportData()
+    
+    rd = st.session_state.report_data
+    standard = st.session_state.compliance_standard
+    config = get_compliance_config(standard)
+    
+    # Coaching
+    if st.session_state.mode == 'beginner' and st.session_state.show_coaching:
+        render_coaching_panel('report_generation')
+    
+    # Progress bar for report generation
+    if st.session_state.current_action == 'generating_report':
+        render_status_panel('generating_report')
+        render_progress_bar(st.session_state.action_progress)
+    
+    # Report tabs
+    tab1, tab2, tab3 = st.tabs(["📝 Edit Report", "👁️ Preview", "📤 Export"])
+    
+    with tab1:
+        rd = render_report_editor(rd, standard)
+        st.session_state.report_data = rd
+    
+    with tab2:
+        render_report_preview(rd, standard)
+    
+    with tab3:
+        render_export_options(rd, standard)
+    
+    # Navigation
+    st.markdown("---")
+    col1, col2, col3 = st.columns([1, 2, 1])
+    
+    with col1:
+        if st.button("← Back to Resource Estimation", use_container_width=True):
+            st.session_state.current_stage = 'resource_estimation'
+            st.rerun()
+    
+    with col3:
+        if st.button("✅ Complete Project", type="primary", use_container_width=True):
+            st.session_state.stage_status['report_generation'] = 'completed'
+            st.success("🎉 Project completed successfully!")
+            st.balloons()
+
+
+# =============================================================================
+# SIDEBAR
+# =============================================================================
+def render_sidebar():
+    """Render the sidebar with chat, process flow, and commands."""
+    
+    with st.sidebar:
+        # Settings
+        st.markdown("### ⚙️ Settings")
+        col1, col2 = st.columns(2)
+        with col1:
+            if st.session_state.mode == 'beginner':
+                st.session_state.show_coaching = st.checkbox("🎓 Coaching", value=st.session_state.show_coaching)
+        with col2:
+            st.session_state.show_visualization = st.checkbox("🗺️ 3D View", value=st.session_state.show_visualization)
+        
+        st.markdown("---")
+        
+        # Process Flow
+        render_process_flow()
+        
+        st.markdown("---")
+        
+        # Command Panel
+        render_command_panel()
+        
+        st.markdown("---")
+        
+        # Chat Interface
+        render_chat_interface()
 
 
 # =============================================================================
 # MAIN APPLICATION
 # =============================================================================
-
 def main():
+    """Main application entry point."""
+    
+    # Load CSS
+    load_css()
+    
     # Initialize session state
-    initialize_user_mode()
+    init_session_state()
     
-    if 'workflow_stage' not in st.session_state:
-        st.session_state.workflow_stage = WorkflowStage.DATA_MANAGEMENT
-    if 'gemini_client' not in st.session_state:
-        st.session_state.gemini_client = initialize_gemini()
-    if 'audit_history' not in st.session_state:
-        st.session_state.audit_history = {}
-    if 'show_coaching' not in st.session_state:
-        st.session_state.show_coaching = True
-    if 'df' not in st.session_state:
-        st.session_state.df = None
+    # Initialize AI assistant
+    if st.session_state.ai_assistant is None:
+        st.session_state.ai_assistant = AIAssistant(st.session_state.mode == 'beginner')
     
-    # Mode selection screen
-    if st.session_state.get('user_mode') is None:
-        render_mode_selector()
+    # Setup screen
+    if not render_setup_screen():
         return
     
-    # Main application header
-    col1, col2, col3 = st.columns([3, 1, 1])
+    # Render header
+    render_header()
     
-    with col1:
-        st.markdown("""
-        <div style="display: flex; align-items: center; gap: 15px;">
-            <div>
-                <span class="hero-title">Strat<span class="hero-accent">AI</span></span>
-            </div>
-        </div>
-        <p style="color: #a0a0a0; margin-top: 5px;">Professional Mineral Resource Estimation</p>
-        """, unsafe_allow_html=True)
+    # Render workflow tiles
+    render_workflow_tiles()
     
-    with col2:
-        mode_text = "🎓 BEGINNER" if is_beginner_mode() else "⚡ EXPERT"
-        st.markdown(f'<span class="mode-badge">{mode_text}</span>', unsafe_allow_html=True)
-    
-    with col3:
-        st.markdown('<span class="version-badge">v2.1.0</span>', unsafe_allow_html=True)
-    
-    # Workflow Progress
-    st.markdown("---")
-    render_workflow_progress(st.session_state.workflow_stage, st.session_state.audit_history)
     st.markdown("---")
     
-    # ==========================================================================
-    # SIDEBAR
-    # ==========================================================================
-    with st.sidebar:
-        st.markdown("## ⛏️ StratAI")
-        
-        # Mode switcher
-        render_mode_switcher()
-        
-        st.markdown("---")
-        
-        # Coaching toggle
-        st.session_state.show_coaching = st.toggle(
-            "🎓 Show Coaching",
-            value=st.session_state.show_coaching,
-            help="Enable/disable contextual coaching and guidance"
-        )
-        
-        st.markdown("---")
-        st.markdown("### 📁 Data Management")
-        
-        # File uploader
-        uploaded_file = st.file_uploader(
-            "Upload Drillhole CSV",
-            type=['csv'],
-            help="Required columns: HoleID, X, Y, Z, From, To, Lithology"
-        )
-        
-        use_demo = st.checkbox("Use Demo Data", value=True if uploaded_file is None else False)
-        
-        # Load data
-        if uploaded_file is not None:
-            df = pd.read_csv(uploaded_file)
-            st.success(f"✅ Loaded {len(df)} records")
-        elif use_demo:
-            df = create_sample_data()
-            st.info("📊 Using demonstration data")
-        else:
-            df = None
-        
-        if df is not None:
-            st.session_state.df = df
-            
-            # Validate columns
-            required_cols = ['HoleID', 'X', 'Y', 'Z', 'From', 'To', 'Lithology']
-            missing_cols = [col for col in required_cols if col not in df.columns]
-            
-            if missing_cols:
-                st.error(f"❌ Missing columns: {', '.join(missing_cols)}")
-                df = None
-            else:
-                st.session_state.workflow_stage = WorkflowStage.GEOLOGICAL_MODELLING
-                
-                st.markdown("---")
-                
-                # Data Management Audit Button
-                if st.button("🔍 Audit Data", use_container_width=True, key="audit_data_btn"):
-                    with st.spinner("Running data audit..."):
-                        auditor = DataManagementAuditor(df)
-                        st.session_state.audit_history[AuditStage.DATA_MANAGEMENT] = auditor.audit()
-                    st.success("Data audit complete!")
-                
-                st.markdown("---")
-                st.markdown("### 🎯 Target Selection")
-                
-                commodity = st.selectbox(
-                    "Commodity Type",
-                    ["Coal", "Iron Ore", "Chrome"],
-                    help="Select the primary commodity"
-                )
-                
-                lithologies = sorted(df['Lithology'].unique())
-                target_seam = st.selectbox(
-                    "Select Target Seam",
-                    lithologies,
-                    help="Select the lithology unit to model"
-                )
-                
-                sg_defaults = {"Coal": 1.50, "Iron Ore": 3.50, "Chrome": 4.20}
-                sg = st.number_input(
-                    "Specific Gravity (SG)",
-                    min_value=0.5,
-                    max_value=5.0,
-                    value=sg_defaults.get(commodity, 2.0),
-                    step=0.01,
-                    help=render_quick_help("specific_gravity")
-                )
-                
-                st.markdown("---")
-                st.markdown("### 📊 Data Summary")
-                st.metric("Total Drillholes", df['HoleID'].nunique())
-                st.metric("Total Records", len(df))
-                st.metric("Lithology Units", len(lithologies))
+    # Main content based on current stage
+    if st.session_state.current_stage == 'data_management':
+        render_data_management()
+    elif st.session_state.current_stage == 'geological_modelling':
+        render_geological_modelling()
+    elif st.session_state.current_stage == 'resource_estimation':
+        render_resource_estimation()
+    elif st.session_state.current_stage == 'report_generation':
+        render_report_generation()
     
-    # ==========================================================================
-    # MAIN CONTENT
-    # ==========================================================================
-    if df is not None and 'target_seam' in dir():
-        # Filter for target seam
-        seam_df = df[df['Lithology'] == target_seam].copy()
-        
-        if len(seam_df) == 0:
-            st.warning(f"No data found for {target_seam}")
-        else:
-            # Calculate metrics
-            seam_df['Roof_Elevation'] = seam_df['Z'] - seam_df['From']
-            seam_df['Floor_Elevation'] = seam_df['Z'] - seam_df['To']
-            seam_df['Thickness'] = seam_df['To'] - seam_df['From']
-            
-            avg_thickness = seam_df['Thickness'].mean()
-            avg_distance = calculate_drillhole_spacing(df)
-            classification, class_color = classify_resource(avg_distance)
-            
-            try:
-                points = seam_df[['X', 'Y']].values
-                hull = ConvexHull(points)
-                area = hull.volume
-            except:
-                area = (seam_df['X'].max() - seam_df['X'].min()) * (seam_df['Y'].max() - seam_df['Y'].min())
-            
-            volume = area * avg_thickness
-            tonnage = volume * sg
-            
-            st.session_state.workflow_stage = WorkflowStage.RESOURCE_ESTIMATION
-            
-            # Coaching panel (if enabled)
-            if st.session_state.show_coaching:
-                render_coaching_panel(st.session_state.workflow_stage)
-            
-            # Metrics display
-            st.markdown(f"## 📈 Resource Estimate: {target_seam}")
-            
-            col1, col2, col3, col4 = st.columns(4)
-            
-            with col1:
-                st.metric("Classification", classification, help=render_quick_help("classification"))
-            with col2:
-                st.metric("Total Tonnage", f"{tonnage:,.0f} t", help=render_quick_help("tonnage"))
-            with col3:
-                st.metric("Total Volume", f"{volume:,.0f} m³")
-            with col4:
-                st.metric("Avg Thickness", f"{avg_thickness:.2f} m", help=render_quick_help("thickness"))
-            
-            col5, col6, col7, col8 = st.columns(4)
-            
-            with col5:
-                st.metric("Drillhole Spacing", f"{avg_distance:.0f} m")
-            with col6:
-                st.metric("Seam Intersections", len(seam_df))
-            with col7:
-                st.metric("Estimated Area", f"{area/1e6:.2f} km²")
-            with col8:
-                st.metric("Specific Gravity", f"{sg:.2f} t/m³")
-            
-            st.markdown("---")
-            
-            # Stage Audit Buttons
-            audit_col1, audit_col2, audit_col3 = st.columns(3)
-            
-            with audit_col1:
-                if st.button("🔍 Audit Geological Model", use_container_width=True):
-                    with st.spinner("Running geological model audit..."):
-                        auditor = GeologicalModellingAuditor(df, seam_df, target_seam)
-                        st.session_state.audit_history[AuditStage.GEOLOGICAL_MODELLING] = auditor.audit()
-                    st.success("Geological model audit complete!")
-            
-            with audit_col2:
-                if st.button("🔍 Audit Resource Estimate", use_container_width=True):
-                    with st.spinner("Running resource estimation audit..."):
-                        auditor = ResourceEstimationAuditor(
-                            df, seam_df, tonnage, volume, classification, avg_distance, sg
-                        )
-                        st.session_state.audit_history[AuditStage.RESOURCE_ESTIMATION] = auditor.audit()
-                    st.success("Resource estimation audit complete!")
-            
-            with audit_col3:
-                if st.button("🔍 Run Full Audit", use_container_width=True):
-                    with st.spinner("Running comprehensive audit..."):
-                        # Data audit
-                        data_auditor = DataManagementAuditor(df)
-                        st.session_state.audit_history[AuditStage.DATA_MANAGEMENT] = data_auditor.audit()
-                        
-                        # Model audit
-                        model_auditor = GeologicalModellingAuditor(df, seam_df, target_seam)
-                        st.session_state.audit_history[AuditStage.GEOLOGICAL_MODELLING] = model_auditor.audit()
-                        
-                        # Estimation audit
-                        est_auditor = ResourceEstimationAuditor(
-                            df, seam_df, tonnage, volume, classification, avg_distance, sg
-                        )
-                        st.session_state.audit_history[AuditStage.RESOURCE_ESTIMATION] = est_auditor.audit()
-                        
-                        # Report audit
-                        report_auditor = ReportGenerationAuditor(st.session_state.audit_history)
-                        st.session_state.audit_history[AuditStage.REPORT_GENERATION] = report_auditor.audit()
-                    
-                    st.success("Full audit complete!")
-            
-            # Display audit results if available
-            if st.session_state.audit_history:
-                with st.expander("📋 View Audit Results", expanded=False):
-                    for stage_key, result in st.session_state.audit_history.items():
-                        st.markdown(f"### {result.stage_name}")
-                        render_audit_results(result)
-                        st.markdown("---")
-            
-            st.markdown("---")
-            
-            # Visualization tabs
-            tab1, tab2, tab3, tab4 = st.tabs([
-                "🌐 3D Geological Model",
-                "📐 Cross Section",
-                "🗺️ Thickness Map",
-                "📋 Data Table"
-            ])
-            
-            with tab1:
-                st.markdown("### Interactive 3D Implicit Geological Model")
-                
-                col1, col2 = st.columns([3, 1])
-                with col2:
-                    show_implicit = st.checkbox("Show Implicit Surfaces", value=True)
-                
-                fig_3d = create_3d_model(df, seam_df, target_seam, show_implicit)
-                st.plotly_chart(fig_3d, use_container_width=True)
-                
-                if is_beginner_mode():
-                    with st.expander("ℹ️ 3D Model Guide"):
-                        st.markdown("""
-                        **Navigation:**
-                        - **Rotate:** Click and drag
-                        - **Zoom:** Scroll wheel
-                        - **Pan:** Right-click and drag
-                        
-                        **Layers:**
-                        - 💛 Yellow diamonds: Drillhole collars
-                        - ⬛ Grey surface: Seam roof
-                        - 🟫 Brown surface: Seam floor
-                        - 🌈 Colored points: Seam intersections (color = thickness)
-                        """)
-            
-            with tab2:
-                st.markdown("### 2D Cross Section View")
-                
-                y_min, y_max = seam_df['Y'].min(), seam_df['Y'].max()
-                section_y = st.slider(
-                    "Section Y Coordinate",
-                    min_value=float(y_min),
-                    max_value=float(y_max),
-                    value=float((y_min + y_max) / 2),
-                    step=50.0
-                )
-                
-                fig_section = create_cross_section(df, seam_df, target_seam, section_y)
-                st.plotly_chart(fig_section, use_container_width=True)
-            
-            with tab3:
-                st.markdown("### Seam Thickness Distribution")
-                fig_thickness = create_thickness_map(seam_df, target_seam)
-                st.plotly_chart(fig_thickness, use_container_width=True)
-            
-            with tab4:
-                st.markdown("### Drillhole Data")
-                
-                col1, col2 = st.columns(2)
-                with col1:
-                    show_all = st.checkbox("Show all lithologies", value=False)
-                with col2:
-                    show_calcs = st.checkbox("Show calculated fields", value=True)
-                
-                display_df = df if show_all else seam_df
-                
-                if show_calcs and not show_all:
-                    display_df = display_df.copy()
-                
-                st.dataframe(display_df.round(2), use_container_width=True, height=400)
-                
-                csv = display_df.to_csv(index=False)
-                st.download_button(
-                    "📥 Download Data as CSV",
-                    csv,
-                    f"{target_seam}_data.csv",
-                    "text/csv"
-                )
-            
-            st.markdown("---")
-            
-            # Report Generation
-            st.session_state.workflow_stage = WorkflowStage.REPORT_GENERATION
-            
-            st.markdown("## 📄 Generate Report")
-            
-            col1, col2 = st.columns([2, 1])
-            
-            with col1:
-                st.markdown("""
-                Generate a JORC/SAMREC compliant resource statement including:
-                - Resource summary table
-                - Quality assessment (if audits completed)
-                - Classification methodology
-                - Competent Person disclaimer
-                """)
-            
-            with col2:
-                pdf_bytes = generate_pdf_report(
-                    target_seam, tonnage, volume, avg_thickness,
-                    classification, sg, avg_distance, df,
-                    st.session_state.audit_history if st.session_state.audit_history else None
-                )
-                
-                st.download_button(
-                    "📥 Download PDF Report",
-                    pdf_bytes,
-                    f"StratAI_Report_{target_seam}_{datetime.now().strftime('%Y%m%d')}.pdf",
-                    "application/pdf",
-                    use_container_width=True
-                )
-            
-            # Classification guidelines
-            with st.expander("📚 Classification Guidelines"):
-                st.markdown(f"""
-                ### Current Classification: **{classification}**
-                
-                Based on average drillhole spacing of **{avg_distance:.0f}m**:
-                
-                | Classification | Spacing | Confidence Level |
-                |---------------|---------|------------------|
-                | MEASURED | < 250m | High - Detailed mine planning |
-                | INDICATED | 250-500m | Reasonable - Feasibility studies |
-                | INFERRED | > 500m | Low - Requires additional drilling |
-                
-                **Note:** These are guidelines for stratiform deposits. Actual classification 
-                must consider geological complexity and be assessed by a Competent Person.
-                """)
-    
-    else:
-        # Welcome screen when no data
-        st.markdown("""
-        <div style="text-align: center; padding: 50px 20px;">
-            <h1 style="color: #c8ff00; font-size: 3rem;">Welcome to StratAI</h1>
-            <p style="color: #a0a0a0; font-size: 1.2rem; max-width: 600px; margin: 20px auto;">
-                Professional mineral resource estimation for Coal, Iron Ore, and Chrome deposits.
-                Upload your drillhole data or use demo data to get started.
-            </p>
-        </div>
-        """, unsafe_allow_html=True)
-        
-        if is_beginner_mode():
-            render_stage_guidance(1)
+    # Render sidebar
+    render_sidebar()
 
 
 if __name__ == "__main__":
