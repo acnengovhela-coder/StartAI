@@ -1,29 +1,42 @@
 """
-StratAI - Stratiform Deposit Resource Estimation Solution
-=========================================================
-A market-ready application for geologists to model stratiform deposits (Coal/Iron Ore),
-visualize them in 3D, and generate JORC/SAMREC compliant PDF reports.
+StratAI v2.0 - Stratiform Deposit Resource Estimation Solution
+==============================================================
+Enhanced with Google Gemini AI capabilities, workflow stages,
+natural language interaction, and automated quality control.
 
 Author: StratAI Development Team
-Version: 1.0.0
+Version: 2.0.0
 """
 
 import streamlit as st
 import pandas as pd
 import numpy as np
 from scipy.interpolate import griddata
-from scipy.spatial import distance
+from scipy.spatial import distance, ConvexHull
 import plotly.graph_objects as go
 from fpdf import FPDF
 import io
 from datetime import datetime
 import base64
 
+# Import AI Copilot module
+from ai_copilot import (
+    initialize_gemini,
+    WorkflowStage,
+    render_workflow_progress,
+    determine_current_stage,
+    GeologistAgent,
+    create_enhanced_3d_model,
+    CPAuditor,
+    render_confidence_scorecard,
+    render_chat_interface
+)
+
 # =============================================================================
 # PAGE CONFIGURATION
 # =============================================================================
 st.set_page_config(
-    page_title="StratAI - Resource Estimation",
+    page_title="StratAI v2.0 - AI-Powered Resource Estimation",
     page_icon="⛏️",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -36,7 +49,7 @@ st.markdown("""
 <style>
     /* Main container styling */
     .main .block-container {
-        padding-top: 2rem;
+        padding-top: 1rem;
         padding-bottom: 2rem;
         max-width: 100%;
     }
@@ -137,48 +150,34 @@ st.markdown("""
         color: white;
     }
     
-    /* Info boxes */
-    .info-box {
-        background-color: #1e3a5f;
-        border-left: 4px solid #2d5a87;
-        padding: 15px;
-        border-radius: 0 8px 8px 0;
-        margin: 10px 0;
-    }
-    
-    /* Classification badges */
-    .classification-measured {
-        background-color: #28a745;
+    /* Version badge */
+    .version-badge {
+        background: linear-gradient(135deg, #28a745 0%, #20c997 100%);
         color: white;
         padding: 5px 15px;
         border-radius: 20px;
+        font-size: 12px;
         font-weight: bold;
+        display: inline-block;
     }
     
-    .classification-indicated {
-        background-color: #ffc107;
-        color: black;
-        padding: 5px 15px;
-        border-radius: 20px;
-        font-weight: bold;
-    }
-    
-    .classification-inferred {
-        background-color: #dc3545;
+    /* AI badge */
+    .ai-badge {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
         color: white;
-        padding: 5px 15px;
-        border-radius: 20px;
+        padding: 3px 10px;
+        border-radius: 15px;
+        font-size: 10px;
         font-weight: bold;
+        margin-left: 10px;
     }
     
-    /* Data table styling */
-    .dataframe {
-        border: 1px solid #2d5a87 !important;
-    }
-    
-    /* Success/Warning/Error messages */
-    .stSuccess, .stWarning, .stError {
-        border-radius: 8px;
+    /* Floating chat button */
+    .floating-chat {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        z-index: 1000;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -190,11 +189,9 @@ st.markdown("""
 def create_sample_data():
     """
     Generate sample drillhole data for demonstration purposes.
-    This represents a typical stratiform coal deposit with multiple seams.
     """
     np.random.seed(42)
     
-    # Generate drillhole locations in a grid pattern with some randomness
     n_holes = 25
     x_base = np.linspace(1000, 3000, 5)
     y_base = np.linspace(1000, 3000, 5)
@@ -204,11 +201,8 @@ def create_sample_data():
     
     for x in x_base:
         for y in y_base:
-            # Add some randomness to positions
             x_pos = x + np.random.uniform(-50, 50)
             y_pos = y + np.random.uniform(-50, 50)
-            
-            # Collar elevation varies with topography (simulated)
             z_collar = 500 + 0.05 * (x_pos - 2000) + 0.03 * (y_pos - 2000) + np.random.uniform(-10, 10)
             
             # Seam 1 - Upper Coal Seam
@@ -231,10 +225,15 @@ def create_sample_data():
             to_3 = from_3 + 2.5 + np.random.uniform(-0.3, 0.3)
             data.append([f"DH{hole_id:03d}", x_pos, y_pos, z_collar, from_3, to_3, "COAL_SEAM_3"])
             
-            # Iron Ore Layer (for demonstration)
+            # Iron Ore Layer
             from_fe = to_3 + 5 + np.random.uniform(-1, 1)
             to_fe = from_fe + 4 + np.random.uniform(-0.5, 0.5)
             data.append([f"DH{hole_id:03d}", x_pos, y_pos, z_collar, from_fe, to_fe, "IRON_ORE"])
+            
+            # Chrome Layer
+            from_cr = to_fe + 3 + np.random.uniform(-0.5, 0.5)
+            to_cr = from_cr + 2 + np.random.uniform(-0.3, 0.3)
+            data.append([f"DH{hole_id:03d}", x_pos, y_pos, z_collar, from_cr, to_cr, "CHROME"])
             
             hole_id += 1
     
@@ -243,24 +242,13 @@ def create_sample_data():
 
 
 def calculate_drillhole_spacing(df):
-    """
-    Calculate the average distance between drillholes.
-    This is a key metric for resource classification under JORC/SAMREC codes.
-    
-    Geological Logic:
-    - Closer spacing = higher confidence in geological continuity
-    - JORC Code requires demonstration of geological and grade continuity
-    """
-    # Get unique collar positions
+    """Calculate the average distance between drillholes."""
     collars = df.groupby('HoleID')[['X', 'Y']].first().values
     
     if len(collars) < 2:
         return 0
     
-    # Calculate pairwise distances
     distances = distance.pdist(collars)
-    
-    # Return average of nearest neighbor distances for each hole
     dist_matrix = distance.squareform(distances)
     np.fill_diagonal(dist_matrix, np.inf)
     nearest_distances = np.min(dist_matrix, axis=1)
@@ -269,17 +257,7 @@ def calculate_drillhole_spacing(df):
 
 
 def classify_resource(avg_distance):
-    """
-    Classify resources based on drillhole spacing.
-    
-    JORC/SAMREC Classification Guidelines (Rule of Thumb for Stratiform Deposits):
-    - MEASURED: High confidence, typically <250m spacing
-    - INDICATED: Reasonable confidence, typically 250-500m spacing
-    - INFERRED: Low confidence, typically >500m spacing
-    
-    Note: Actual classification requires Competent Person judgment considering
-    geological complexity, grade variability, and structural controls.
-    """
+    """Classify resources based on drillhole spacing."""
     if avg_distance < 250:
         return "MEASURED", "#28a745"
     elif avg_distance <= 500:
@@ -289,23 +267,13 @@ def classify_resource(avg_distance):
 
 
 def interpolate_surface(x, y, z, grid_resolution=50):
-    """
-    Interpolate a surface from scattered drillhole data using cubic interpolation.
-    
-    Geological Logic:
-    - Stratiform deposits have relatively continuous layers
-    - Cubic interpolation provides smooth surfaces suitable for coal/iron ore seams
-    - Grid resolution affects detail vs. computation time
-    """
-    # Create grid
+    """Interpolate a surface from scattered drillhole data."""
     xi = np.linspace(x.min(), x.max(), grid_resolution)
     yi = np.linspace(y.min(), y.max(), grid_resolution)
     xi, yi = np.meshgrid(xi, yi)
     
-    # Interpolate using cubic method, fall back to linear for edge cases
     try:
         zi = griddata((x, y), z, (xi, yi), method='cubic')
-        # Fill NaN values with linear interpolation
         zi_linear = griddata((x, y), z, (xi, yi), method='linear')
         zi = np.where(np.isnan(zi), zi_linear, zi)
     except:
@@ -314,191 +282,50 @@ def interpolate_surface(x, y, z, grid_resolution=50):
     return xi, yi, zi
 
 
-def create_3d_visualization(df, seam_df, seam_name):
-    """
-    Create an interactive 3D visualization of the deposit using Plotly.
+def create_cross_section(df, seam_df, seam_name, section_y, tolerance=200):
+    """Create a 2D cross-section view."""
+    section_data = seam_df[abs(seam_df['Y'] - section_y) < tolerance].copy()
+    section_data = section_data.sort_values('X')
     
-    Layers:
-    1. Drillhole collars (scatter points)
-    2. Drillhole traces (vertical lines)
-    3. Seam roof surface
-    4. Seam floor surface
-    """
     fig = go.Figure()
     
-    # Get unique collar positions
-    collars = df.groupby('HoleID').first().reset_index()
+    # All drillholes near section
+    all_section = df[abs(df['Y'] - section_y) < tolerance]
+    unique_holes = all_section.groupby('HoleID').first().reset_index()
     
-    # Calculate seam elevations
-    seam_df = seam_df.copy()
-    seam_df['Roof_Elevation'] = seam_df['Z'] - seam_df['From']
-    seam_df['Floor_Elevation'] = seam_df['Z'] - seam_df['To']
-    seam_df['Thickness'] = seam_df['To'] - seam_df['From']
-    
-    # Layer 1: Drillhole Collars
-    fig.add_trace(go.Scatter3d(
-        x=collars['X'],
-        y=collars['Y'],
-        z=collars['Z'],
-        mode='markers',
-        marker=dict(
-            size=8,
-            color='#ff6b6b',
-            symbol='diamond',
-            line=dict(color='white', width=1)
-        ),
-        name='Drillhole Collars',
-        hovertemplate='<b>%{text}</b><br>X: %{x:.1f}<br>Y: %{y:.1f}<br>Elevation: %{z:.1f}m<extra></extra>',
-        text=collars['HoleID']
-    ))
-    
-    # Layer 2: Drillhole Traces (vertical lines)
-    max_depth = df['To'].max()
-    for _, row in collars.iterrows():
-        fig.add_trace(go.Scatter3d(
-            x=[row['X'], row['X']],
-            y=[row['Y'], row['Y']],
-            z=[row['Z'], row['Z'] - max_depth - 10],
-            mode='lines',
-            line=dict(color='rgba(255, 107, 107, 0.5)', width=2),
-            showlegend=False,
-            hoverinfo='skip'
-        ))
-    
-    # Layer 3 & 4: Seam Surfaces
-    if len(seam_df) >= 4:  # Need at least 4 points for interpolation
-        x = seam_df['X'].values
-        y = seam_df['Y'].values
-        roof_z = seam_df['Roof_Elevation'].values
-        floor_z = seam_df['Floor_Elevation'].values
+    for _, hole in unique_holes.iterrows():
+        hole_data = all_section[all_section['HoleID'] == hole['HoleID']]
+        max_depth = hole_data['To'].max()
         
-        # Interpolate surfaces
-        xi, yi, roof_zi = interpolate_surface(x, y, roof_z)
-        _, _, floor_zi = interpolate_surface(x, y, floor_z)
-        
-        # Roof Surface
-        fig.add_trace(go.Surface(
-            x=xi, y=yi, z=roof_zi,
-            colorscale=[[0, '#2d3436'], [1, '#636e72']],
-            opacity=0.8,
-            name=f'{seam_name} Roof',
-            showscale=False,
-            hovertemplate='<b>Seam Roof</b><br>X: %{x:.1f}<br>Y: %{y:.1f}<br>Elevation: %{z:.1f}m<extra></extra>'
-        ))
-        
-        # Floor Surface
-        fig.add_trace(go.Surface(
-            x=xi, y=yi, z=floor_zi,
-            colorscale=[[0, '#8b4513'], [1, '#d2691e']],
-            opacity=0.8,
-            name=f'{seam_name} Floor',
-            showscale=False,
-            hovertemplate='<b>Seam Floor</b><br>X: %{x:.1f}<br>Y: %{y:.1f}<br>Elevation: %{z:.1f}m<extra></extra>'
-        ))
-        
-        # Add seam intersection points
-        fig.add_trace(go.Scatter3d(
-            x=seam_df['X'],
-            y=seam_df['Y'],
-            z=seam_df['Roof_Elevation'],
-            mode='markers',
-            marker=dict(size=5, color='#00cec9', symbol='circle'),
-            name='Seam Intersections',
-            hovertemplate='<b>%{text}</b><br>Roof: %{z:.1f}m<extra></extra>',
-            text=seam_df['HoleID']
-        ))
-    
-    # Update layout for professional appearance
-    fig.update_layout(
-        scene=dict(
-            xaxis=dict(
-                title='Easting (m)',
-                backgroundcolor='#1e3a5f',
-                gridcolor='#2d5a87',
-                showbackground=True
-            ),
-            yaxis=dict(
-                title='Northing (m)',
-                backgroundcolor='#1e3a5f',
-                gridcolor='#2d5a87',
-                showbackground=True
-            ),
-            zaxis=dict(
-                title='Elevation (m)',
-                backgroundcolor='#1e3a5f',
-                gridcolor='#2d5a87',
-                showbackground=True
-            ),
-            aspectmode='manual',
-            aspectratio=dict(x=1, y=1, z=0.5),
-            camera=dict(
-                eye=dict(x=1.5, y=1.5, z=1.2)
-            )
-        ),
-        paper_bgcolor='#0e1117',
-        plot_bgcolor='#0e1117',
-        font=dict(color='white'),
-        legend=dict(
-            yanchor="top",
-            y=0.99,
-            xanchor="left",
-            x=0.01,
-            bgcolor='rgba(30, 58, 95, 0.8)'
-        ),
-        margin=dict(l=0, r=0, t=30, b=0),
-        height=700
-    )
-    
-    return fig
-
-
-def create_cross_section(df, seam_df, seam_name, section_y):
-    """
-    Create a 2D cross-section view along a specified Y coordinate.
-    """
-    fig = go.Figure()
-    
-    # Filter data near the section line
-    tolerance = 100  # meters
-    section_data = seam_df[(seam_df['Y'] >= section_y - tolerance) & 
-                           (seam_df['Y'] <= section_y + tolerance)].copy()
-    
-    if len(section_data) > 0:
-        section_data = section_data.sort_values('X')
-        section_data['Roof_Elevation'] = section_data['Z'] - section_data['From']
-        section_data['Floor_Elevation'] = section_data['Z'] - section_data['To']
-        
-        # Surface topography
         fig.add_trace(go.Scatter(
-            x=section_data['X'],
-            y=section_data['Z'],
-            mode='lines+markers',
-            name='Surface',
-            line=dict(color='#27ae60', width=3),
-            marker=dict(size=8)
+            x=[hole['X'], hole['X']],
+            y=[hole['Z'], hole['Z'] - max_depth],
+            mode='lines',
+            line=dict(color='#95a5a6', width=2),
+            name=hole['HoleID'],
+            showlegend=False
         ))
-        
-        # Seam roof
+    
+    # Seam intervals
+    if len(section_data) > 0:
         fig.add_trace(go.Scatter(
             x=section_data['X'],
             y=section_data['Roof_Elevation'],
             mode='lines+markers',
-            name=f'{seam_name} Roof',
-            line=dict(color='#2d3436', width=2),
-            marker=dict(size=6)
+            line=dict(color='#3498db', width=2),
+            marker=dict(size=8),
+            name=f'{seam_name} Roof'
         ))
         
-        # Seam floor
         fig.add_trace(go.Scatter(
             x=section_data['X'],
             y=section_data['Floor_Elevation'],
             mode='lines+markers',
-            name=f'{seam_name} Floor',
-            line=dict(color='#d2691e', width=2),
-            marker=dict(size=6)
+            line=dict(color='#e74c3c', width=2),
+            marker=dict(size=8),
+            name=f'{seam_name} Floor'
         ))
         
-        # Fill between roof and floor
         fig.add_trace(go.Scatter(
             x=list(section_data['X']) + list(section_data['X'][::-1]),
             y=list(section_data['Roof_Elevation']) + list(section_data['Floor_Elevation'][::-1]),
@@ -524,13 +351,10 @@ def create_cross_section(df, seam_df, seam_name, section_y):
 
 
 def create_thickness_map(seam_df, seam_name):
-    """
-    Create a plan view showing seam thickness distribution.
-    """
+    """Create a plan view showing seam thickness distribution."""
     seam_df = seam_df.copy()
     seam_df['Thickness'] = seam_df['To'] - seam_df['From']
     
-    # Interpolate thickness
     x = seam_df['X'].values
     y = seam_df['Y'].values
     thickness = seam_df['Thickness'].values
@@ -539,7 +363,6 @@ def create_thickness_map(seam_df, seam_name):
     
     fig = go.Figure()
     
-    # Thickness contour
     fig.add_trace(go.Contour(
         x=xi[0],
         y=yi[:, 0],
@@ -555,7 +378,6 @@ def create_thickness_map(seam_df, seam_name):
         name='Seam Thickness'
     ))
     
-    # Drillhole locations
     fig.add_trace(go.Scatter(
         x=seam_df['X'],
         y=seam_df['Y'],
@@ -583,15 +405,8 @@ def create_thickness_map(seam_df, seam_name):
     return fig
 
 
-def generate_pdf_report(seam_name, tonnage, volume, avg_thickness, classification, sg, avg_distance, df):
-    """
-    Generate a JORC/SAMREC compliant PDF report.
-    
-    The report includes:
-    - Resource statement summary
-    - Classification and methodology
-    - Competent Person disclaimer
-    """
+def generate_pdf_report(seam_name, tonnage, volume, avg_thickness, classification, sg, avg_distance, df, audit_results=None):
+    """Generate a JORC/SAMREC compliant PDF report with AI audit results."""
     pdf = FPDF()
     pdf.add_page()
     
@@ -600,10 +415,10 @@ def generate_pdf_report(seam_name, tonnage, volume, avg_thickness, classificatio
     pdf.set_text_color(45, 90, 135)
     pdf.cell(0, 15, 'StratAI Resource Statement', ln=True, align='C')
     
-    # Subtitle
+    # Subtitle with AI badge
     pdf.set_font('Helvetica', '', 12)
     pdf.set_text_color(100, 100, 100)
-    pdf.cell(0, 8, f'Generated: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}', ln=True, align='C')
+    pdf.cell(0, 8, f'AI-Enhanced Report - Generated: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}', ln=True, align='C')
     pdf.ln(10)
     
     # Horizontal line
@@ -646,8 +461,24 @@ def generate_pdf_report(seam_name, tonnage, volume, avg_thickness, classificatio
     
     pdf.ln(10)
     
+    # AI Confidence Score (if available)
+    if audit_results:
+        pdf.set_font('Helvetica', 'B', 12)
+        pdf.set_text_color(102, 126, 234)
+        pdf.cell(0, 10, 'AI Quality Assessment', ln=True)
+        pdf.set_font('Helvetica', '', 10)
+        pdf.set_text_color(0, 0, 0)
+        pdf.multi_cell(0, 6, 
+            f'Confidence Score: {audit_results["confidence_score"]}%\n'
+            f'Data Errors: {audit_results["data_quality"]["error_count"]}\n'
+            f'Warnings: {audit_results["data_quality"]["warning_count"]}\n'
+            f'Coverage Area: {audit_results["coverage"]["area_km2"]:.2f} km2'
+        )
+        pdf.ln(5)
+    
     # Classification Methodology
     pdf.set_font('Helvetica', 'B', 12)
+    pdf.set_text_color(0, 0, 0)
     pdf.cell(0, 10, 'Classification Methodology', ln=True)
     pdf.set_font('Helvetica', '', 10)
     pdf.multi_cell(0, 6, 
@@ -666,8 +497,8 @@ def generate_pdf_report(seam_name, tonnage, volume, avg_thickness, classificatio
     pdf.set_font('Helvetica', 'I', 10)
     pdf.set_text_color(0, 0, 0)
     pdf.multi_cell(0, 6,
-        'This report has been generated automatically by StratAI. The information contained herein '
-        'is based on the input data provided and standard interpolation methodologies. '
+        'This report has been generated automatically by StratAI v2.0 with AI-enhanced quality control. '
+        'The information contained herein is based on the input data provided and standard interpolation methodologies. '
         'Validation by a registered Competent Person (as defined by JORC Code 2012 or SAMREC Code) '
         'is required before public release or use in investment decisions.\n\n'
         'The Competent Person must verify:\n'
@@ -683,10 +514,9 @@ def generate_pdf_report(seam_name, tonnage, volume, avg_thickness, classificatio
     # Footer
     pdf.set_font('Helvetica', '', 8)
     pdf.set_text_color(128, 128, 128)
-    pdf.cell(0, 5, 'StratAI v1.0 - Stratiform Deposit Resource Estimation Solution', ln=True, align='C')
+    pdf.cell(0, 5, 'StratAI v2.0 - AI-Powered Stratiform Deposit Resource Estimation Solution', ln=True, align='C')
     pdf.cell(0, 5, 'This document is for technical review purposes only', ln=True, align='C')
     
-    # Return bytes directly from fpdf2
     return pdf.output()
 
 
@@ -695,27 +525,46 @@ def generate_pdf_report(seam_name, tonnage, volume, avg_thickness, classificatio
 # =============================================================================
 
 def main():
+    # Initialize session state
+    if 'workflow_stage' not in st.session_state:
+        st.session_state.workflow_stage = WorkflowStage.DATA_MANAGEMENT
+    if 'gemini_client' not in st.session_state:
+        st.session_state.gemini_client = initialize_gemini()
+    if 'audit_results' not in st.session_state:
+        st.session_state.audit_results = None
+    if 'show_ai_panel' not in st.session_state:
+        st.session_state.show_ai_panel = True
+    
     # Header
-    col1, col2 = st.columns([3, 1])
+    col1, col2, col3 = st.columns([3, 1, 1])
     with col1:
         st.title("⛏️ StratAI")
-        st.markdown("**Stratiform Deposit Resource Estimation Solution**")
+        st.markdown("""
+        <span style='font-size: 16px;'>**AI-Powered Stratiform Deposit Resource Estimation**</span>
+        <span class='ai-badge'>GEMINI AI</span>
+        """, unsafe_allow_html=True)
     with col2:
         st.markdown("""
         <div style='text-align: right; padding-top: 10px;'>
-            <span style='background-color: #28a745; color: white; padding: 5px 10px; border-radius: 15px; font-size: 12px;'>
-                v1.0.0
-            </span>
+            <span class='version-badge'>v2.0.0</span>
         </div>
         """, unsafe_allow_html=True)
+    with col3:
+        ai_toggle = st.toggle("🤖 AI Panel", value=st.session_state.show_ai_panel)
+        st.session_state.show_ai_panel = ai_toggle
+    
+    # ==========================================================================
+    # WORKFLOW PROGRESS BAR
+    # ==========================================================================
+    render_workflow_progress(st.session_state.workflow_stage)
     
     st.markdown("---")
     
     # ==========================================================================
-    # SIDEBAR: Data Ingestion
+    # SIDEBAR: Data Ingestion & AI Assistant
     # ==========================================================================
     with st.sidebar:
-        st.header("📁 Data Ingestion")
+        st.header("📁 Data Management")
         
         # File uploader
         uploaded_file = st.file_uploader(
@@ -748,8 +597,18 @@ def main():
                 st.error(f"❌ Missing columns: {', '.join(missing_cols)}")
                 df = None
             else:
+                # Update workflow stage
+                st.session_state.workflow_stage = WorkflowStage.GEOLOGICAL_MODELLING
+                
                 st.markdown("---")
                 st.header("🎯 Target Selection")
+                
+                # Commodity type
+                commodity = st.selectbox(
+                    "Commodity Type",
+                    ["Coal", "Iron Ore", "Chrome"],
+                    help="Select the primary commodity"
+                )
                 
                 # Target seam selection
                 lithologies = sorted(df['Lithology'].unique())
@@ -759,12 +618,13 @@ def main():
                     help="Select the lithology unit to model"
                 )
                 
-                # Specific Gravity input
+                # Specific Gravity based on commodity
+                sg_defaults = {"Coal": 1.50, "Iron Ore": 3.50, "Chrome": 4.20}
                 sg = st.number_input(
                     "Specific Gravity (SG)",
                     min_value=0.5,
                     max_value=5.0,
-                    value=1.50,
+                    value=sg_defaults.get(commodity, 2.0),
                     step=0.01,
                     help="Density in tonnes per cubic meter"
                 )
@@ -774,266 +634,321 @@ def main():
                 st.metric("Total Drillholes", df['HoleID'].nunique())
                 st.metric("Total Records", len(df))
                 st.metric("Lithology Units", len(lithologies))
+                
+                # Run CP Audit
+                if st.button("🔍 Run AI Audit", use_container_width=True):
+                    with st.spinner("Running AI quality audit..."):
+                        auditor = CPAuditor(df)
+                        st.session_state.audit_results = auditor.run_full_audit()
+                    st.success("Audit complete!")
+                
+                # Display Confidence Scorecard
+                if st.session_state.audit_results:
+                    st.markdown("---")
+                    render_confidence_scorecard(st.session_state.audit_results)
     
     # ==========================================================================
     # MAIN PANEL
     # ==========================================================================
     if df is not None and 'target_seam' in dir():
-        # Filter for target seam
-        seam_df = df[df['Lithology'] == target_seam].copy()
-        
-        if len(seam_df) == 0:
-            st.warning(f"No data found for {target_seam}")
+        # Create main layout with optional AI panel
+        if st.session_state.show_ai_panel:
+            main_col, ai_col = st.columns([3, 1])
         else:
-            # Calculate metrics
-            seam_df['Roof_Elevation'] = seam_df['Z'] - seam_df['From']
-            seam_df['Floor_Elevation'] = seam_df['Z'] - seam_df['To']
-            seam_df['Thickness'] = seam_df['To'] - seam_df['From']
+            main_col = st.container()
+            ai_col = None
+        
+        with main_col:
+            # Filter for target seam
+            seam_df = df[df['Lithology'] == target_seam].copy()
             
-            avg_thickness = seam_df['Thickness'].mean()
-            avg_distance = calculate_drillhole_spacing(df)
-            classification, class_color = classify_resource(avg_distance)
-            
-            # Calculate area using convex hull approximation
-            from scipy.spatial import ConvexHull
-            try:
-                points = seam_df[['X', 'Y']].values
-                hull = ConvexHull(points)
-                area = hull.volume  # In 2D, volume gives area
-            except:
-                # Fallback to bounding box
-                area = (seam_df['X'].max() - seam_df['X'].min()) * (seam_df['Y'].max() - seam_df['Y'].min())
-            
-            volume = area * avg_thickness
-            tonnage = volume * sg
-            
-            # ==================================================================
-            # METRICS DISPLAY
-            # ==================================================================
-            st.subheader(f"📈 Resource Estimate: {target_seam}")
-            
-            col1, col2, col3, col4 = st.columns(4)
-            
-            with col1:
-                st.metric(
-                    label="Classification",
-                    value=classification,
-                    help="Based on average drillhole spacing"
-                )
-            
-            with col2:
-                st.metric(
-                    label="Total Tonnage",
-                    value=f"{tonnage:,.0f} t",
-                    help="Volume × Specific Gravity"
-                )
-            
-            with col3:
-                st.metric(
-                    label="Total Volume",
-                    value=f"{volume:,.0f} m³",
-                    help="Area × Average Thickness"
-                )
-            
-            with col4:
-                st.metric(
-                    label="Avg Thickness",
-                    value=f"{avg_thickness:.2f} m",
-                    help="Mean seam thickness from drillholes"
-                )
-            
-            # Additional metrics row
-            col5, col6, col7, col8 = st.columns(4)
-            
-            with col5:
-                st.metric(
-                    label="Drillhole Spacing",
-                    value=f"{avg_distance:.0f} m",
-                    help="Average nearest-neighbor distance"
-                )
-            
-            with col6:
-                st.metric(
-                    label="Seam Intersections",
-                    value=len(seam_df),
-                    help="Number of drillhole intersections"
-                )
-            
-            with col7:
-                st.metric(
-                    label="Estimated Area",
-                    value=f"{area/1e6:.2f} km²",
-                    help="Convex hull area"
-                )
-            
-            with col8:
-                st.metric(
-                    label="Specific Gravity",
-                    value=f"{sg:.2f} t/m³",
-                    help="User-defined density"
-                )
-            
-            st.markdown("---")
-            
-            # ==================================================================
-            # VISUALIZATION TABS
-            # ==================================================================
-            tab1, tab2, tab3, tab4 = st.tabs([
-                "🌐 3D Model", 
-                "📐 Cross Section", 
-                "🗺️ Thickness Map",
-                "📋 Data Table"
-            ])
-            
-            with tab1:
-                st.subheader("Interactive 3D Geological Model")
-                fig_3d = create_3d_visualization(df, seam_df, target_seam)
-                st.plotly_chart(fig_3d, use_container_width=True)
+            if len(seam_df) == 0:
+                st.warning(f"No data found for {target_seam}")
+            else:
+                # Calculate metrics
+                seam_df['Roof_Elevation'] = seam_df['Z'] - seam_df['From']
+                seam_df['Floor_Elevation'] = seam_df['Z'] - seam_df['To']
+                seam_df['Thickness'] = seam_df['To'] - seam_df['From']
                 
-                with st.expander("ℹ️ 3D Model Guide"):
-                    st.markdown("""
-                    **Navigation:**
-                    - **Rotate:** Click and drag
-                    - **Zoom:** Scroll wheel
-                    - **Pan:** Right-click and drag
-                    
-                    **Layers:**
-                    - 🔴 Red diamonds: Drillhole collars
-                    - ⬛ Grey surface: Seam roof
-                    - 🟫 Brown surface: Seam floor
-                    - 🔵 Cyan points: Seam intersections
-                    """)
-            
-            with tab2:
-                st.subheader("2D Cross Section View")
+                avg_thickness = seam_df['Thickness'].mean()
+                avg_distance = calculate_drillhole_spacing(df)
+                classification, class_color = classify_resource(avg_distance)
                 
-                y_min, y_max = seam_df['Y'].min(), seam_df['Y'].max()
-                section_y = st.slider(
-                    "Section Y Coordinate",
-                    min_value=float(y_min),
-                    max_value=float(y_max),
-                    value=float((y_min + y_max) / 2),
-                    step=50.0
-                )
+                # Calculate area
+                try:
+                    points = seam_df[['X', 'Y']].values
+                    hull = ConvexHull(points)
+                    area = hull.volume
+                except:
+                    area = (seam_df['X'].max() - seam_df['X'].min()) * (seam_df['Y'].max() - seam_df['Y'].min())
                 
-                fig_section = create_cross_section(df, seam_df, target_seam, section_y)
-                st.plotly_chart(fig_section, use_container_width=True)
-            
-            with tab3:
-                st.subheader("Seam Thickness Distribution")
-                fig_thickness = create_thickness_map(seam_df, target_seam)
-                st.plotly_chart(fig_thickness, use_container_width=True)
-            
-            with tab4:
-                st.subheader("Drillhole Data")
+                volume = area * avg_thickness
+                tonnage = volume * sg
                 
-                # Display options
-                col1, col2 = st.columns(2)
+                # Update workflow stage
+                st.session_state.workflow_stage = WorkflowStage.RESOURCE_ESTIMATION
+                
+                # ==================================================================
+                # METRICS DISPLAY
+                # ==================================================================
+                st.subheader(f"📈 Resource Estimate: {target_seam}")
+                
+                col1, col2, col3, col4 = st.columns(4)
+                
                 with col1:
-                    show_all = st.checkbox("Show all lithologies", value=False)
+                    st.metric(
+                        label="Classification",
+                        value=classification,
+                        help="Based on average drillhole spacing"
+                    )
+                
                 with col2:
-                    show_calcs = st.checkbox("Show calculated fields", value=True)
+                    st.metric(
+                        label="Total Tonnage",
+                        value=f"{tonnage:,.0f} t",
+                        help="Volume x Specific Gravity"
+                    )
                 
-                display_df = df if show_all else seam_df
+                with col3:
+                    st.metric(
+                        label="Total Volume",
+                        value=f"{volume:,.0f} m3",
+                        help="Area x Average Thickness"
+                    )
                 
-                if show_calcs and not show_all:
-                    display_df = display_df.copy()
-                    display_df['Roof_Elev'] = display_df['Z'] - display_df['From']
-                    display_df['Floor_Elev'] = display_df['Z'] - display_df['To']
-                    display_df['Thickness'] = display_df['To'] - display_df['From']
+                with col4:
+                    st.metric(
+                        label="Avg Thickness",
+                        value=f"{avg_thickness:.2f} m",
+                        help="Mean seam thickness from drillholes"
+                    )
                 
-                st.dataframe(
-                    display_df.round(2),
-                    use_container_width=True,
-                    height=400
-                )
+                # Additional metrics row
+                col5, col6, col7, col8 = st.columns(4)
                 
-                # Download data
-                csv = display_df.to_csv(index=False)
-                st.download_button(
-                    "📥 Download Data as CSV",
-                    csv,
-                    f"{target_seam}_data.csv",
-                    "text/csv"
-                )
-            
-            st.markdown("---")
-            
-            # ==================================================================
-            # REPORTING SECTION
-            # ==================================================================
-            st.subheader("📄 Generate CP Report")
-            
-            col1, col2 = st.columns([2, 1])
-            
-            with col1:
-                st.markdown("""
-                Generate a JORC/SAMREC compliant resource statement report including:
-                - Resource summary table
-                - Classification methodology
-                - Competent Person disclaimer
-                """)
-            
-            with col2:
-                pdf_bytes = generate_pdf_report(
-                    target_seam, tonnage, volume, avg_thickness, 
-                    classification, sg, avg_distance, df
-                )
+                with col5:
+                    st.metric(
+                        label="Drillhole Spacing",
+                        value=f"{avg_distance:.0f} m",
+                        help="Average nearest-neighbor distance"
+                    )
                 
-                st.download_button(
-                    "📥 Download PDF Report",
-                    pdf_bytes,
-                    f"StratAI_Report_{target_seam}_{datetime.now().strftime('%Y%m%d')}.pdf",
-                    "application/pdf",
-                    use_container_width=True
-                )
-            
-            # Classification explanation
-            with st.expander("📚 Classification Guidelines"):
-                st.markdown(f"""
-                ### Current Classification: **{classification}**
+                with col6:
+                    st.metric(
+                        label="Seam Intersections",
+                        value=len(seam_df),
+                        help="Number of drillhole intersections"
+                    )
                 
-                Based on an average drillhole spacing of **{avg_distance:.0f}m**, the resource 
-                has been classified as **{classification}** according to the following guidelines:
+                with col7:
+                    st.metric(
+                        label="Estimated Area",
+                        value=f"{area/1e6:.2f} km2",
+                        help="Convex hull area"
+                    )
                 
-                | Classification | Spacing | Confidence Level |
-                |---------------|---------|------------------|
-                | MEASURED | < 250m | High - Sufficient data for detailed mine planning |
-                | INDICATED | 250-500m | Reasonable - Suitable for pre-feasibility studies |
-                | INFERRED | > 500m | Low - Requires additional drilling |
+                with col8:
+                    st.metric(
+                        label="Specific Gravity",
+                        value=f"{sg:.2f} t/m3",
+                        help="User-defined density"
+                    )
                 
-                **Note:** These are rule-of-thumb guidelines for stratiform deposits. 
-                Actual classification must consider geological complexity, grade variability, 
-                and structural controls as assessed by a Competent Person.
-                """)
+                st.markdown("---")
+                
+                # ==================================================================
+                # VISUALIZATION TABS
+                # ==================================================================
+                tab1, tab2, tab3, tab4 = st.tabs([
+                    "🌐 3D Implicit Model", 
+                    "📐 Cross Section", 
+                    "🗺️ Thickness Map",
+                    "📋 Data Table"
+                ])
+                
+                with tab1:
+                    st.subheader("Interactive 3D Implicit Geological Model")
+                    
+                    col1, col2 = st.columns([3, 1])
+                    with col2:
+                        show_implicit = st.checkbox("Show Implicit Surfaces", value=True)
+                    
+                    fig_3d = create_enhanced_3d_model(df, seam_df, target_seam, show_implicit)
+                    st.plotly_chart(fig_3d, use_container_width=True)
+                    
+                    with st.expander("ℹ️ 3D Model Guide"):
+                        st.markdown("""
+                        **Navigation:**
+                        - **Rotate:** Click and drag
+                        - **Zoom:** Scroll wheel
+                        - **Pan:** Right-click and drag
+                        
+                        **Layers:**
+                        - 🔴 Red diamonds: Drillhole collars
+                        - ⬛ Grey surface: Seam roof (implicit RBF interpolation)
+                        - 🟫 Brown surface: Seam floor (implicit RBF interpolation)
+                        - 🌈 Colored points: Seam intersections (color = thickness)
+                        
+                        **AI Enhancement:**
+                        The implicit surfaces use Radial Basis Function (RBF) interpolation
+                        for smoother, more geologically realistic surfaces compared to
+                        traditional linear interpolation.
+                        """)
+                
+                with tab2:
+                    st.subheader("2D Cross Section View")
+                    
+                    y_min, y_max = seam_df['Y'].min(), seam_df['Y'].max()
+                    section_y = st.slider(
+                        "Section Y Coordinate",
+                        min_value=float(y_min),
+                        max_value=float(y_max),
+                        value=float((y_min + y_max) / 2),
+                        step=50.0
+                    )
+                    
+                    fig_section = create_cross_section(df, seam_df, target_seam, section_y)
+                    st.plotly_chart(fig_section, use_container_width=True)
+                
+                with tab3:
+                    st.subheader("Seam Thickness Distribution")
+                    fig_thickness = create_thickness_map(seam_df, target_seam)
+                    st.plotly_chart(fig_thickness, use_container_width=True)
+                
+                with tab4:
+                    st.subheader("Drillhole Data")
+                    
+                    col1, col2 = st.columns(2)
+                    with col1:
+                        show_all = st.checkbox("Show all lithologies", value=False)
+                    with col2:
+                        show_calcs = st.checkbox("Show calculated fields", value=True)
+                    
+                    display_df = df if show_all else seam_df
+                    
+                    if show_calcs and not show_all:
+                        display_df = display_df.copy()
+                        display_df['Roof_Elev'] = display_df['Z'] - display_df['From']
+                        display_df['Floor_Elev'] = display_df['Z'] - display_df['To']
+                        display_df['Thickness'] = display_df['To'] - display_df['From']
+                    
+                    st.dataframe(
+                        display_df.round(2),
+                        use_container_width=True,
+                        height=400
+                    )
+                    
+                    csv = display_df.to_csv(index=False)
+                    st.download_button(
+                        "📥 Download Data as CSV",
+                        csv,
+                        f"{target_seam}_data.csv",
+                        "text/csv"
+                    )
+                
+                st.markdown("---")
+                
+                # ==================================================================
+                # REPORTING SECTION
+                # ==================================================================
+                st.session_state.workflow_stage = WorkflowStage.REPORT_GENERATION
+                
+                st.subheader("📄 Generate CP Report")
+                
+                col1, col2 = st.columns([2, 1])
+                
+                with col1:
+                    st.markdown("""
+                    Generate a JORC/SAMREC compliant resource statement report including:
+                    - Resource summary table
+                    - AI quality assessment (if audit completed)
+                    - Classification methodology
+                    - Competent Person disclaimer
+                    """)
+                
+                with col2:
+                    pdf_bytes = generate_pdf_report(
+                        target_seam, tonnage, volume, avg_thickness, 
+                        classification, sg, avg_distance, df,
+                        st.session_state.audit_results
+                    )
+                    
+                    st.download_button(
+                        "📥 Download PDF Report",
+                        pdf_bytes,
+                        f"StratAI_Report_{target_seam}_{datetime.now().strftime('%Y%m%d')}.pdf",
+                        "application/pdf",
+                        use_container_width=True
+                    )
+                
+                # Classification explanation
+                with st.expander("📚 Classification Guidelines"):
+                    st.markdown(f"""
+                    ### Current Classification: **{classification}**
+                    
+                    Based on an average drillhole spacing of **{avg_distance:.0f}m**, the resource 
+                    has been classified as **{classification}** according to the following guidelines:
+                    
+                    | Classification | Spacing | Confidence Level |
+                    |---------------|---------|------------------|
+                    | MEASURED | < 250m | High - Sufficient data for detailed mine planning |
+                    | INDICATED | 250-500m | Reasonable - Suitable for pre-feasibility studies |
+                    | INFERRED | > 500m | Low - Requires additional drilling |
+                    
+                    **Note:** These are rule-of-thumb guidelines for stratiform deposits. 
+                    Actual classification must consider geological complexity, grade variability, 
+                    and structural controls as assessed by a Competent Person.
+                    """)
+        
+        # ==================================================================
+        # AI ASSISTANT PANEL
+        # ==================================================================
+        if ai_col:
+            with ai_col:
+                st.markdown("---")
+                # Initialize agent
+                agent = GeologistAgent(st.session_state.gemini_client)
+                
+                # Render chat interface
+                filtered_df, was_modified = render_chat_interface(agent, df)
+                
+                # If data was filtered, update the display
+                if was_modified:
+                    st.info(f"📊 Showing {len(filtered_df)} of {len(df)} records")
     
     else:
         # Welcome screen when no data is loaded
         st.markdown("""
-        ## Welcome to StratAI
+        ## Welcome to StratAI v2.0
         
-        **StratAI** is a market-ready resource estimation solution designed for geologists 
-        working with stratiform deposits such as coal and iron ore.
+        **StratAI** is an AI-powered resource estimation solution designed for geologists 
+        working with stratiform deposits including **Coal**, **Iron Ore**, and **Chrome**.
         
-        ### Features
+        ### New in v2.0 - AI-Powered Features
         
         | Feature | Description |
         |---------|-------------|
-        | 📁 Data Import | Upload drillhole CSV data with lithology intervals |
-        | 🌐 3D Visualization | Interactive Plotly-based geological models |
-        | 📐 Cross Sections | Dynamic 2D section views |
-        | 🗺️ Thickness Maps | Contoured plan views of seam thickness |
-        | 📊 Resource Estimation | Volume and tonnage calculations |
-        | 🏷️ Classification | Automatic JORC/SAMREC classification |
-        | 📄 PDF Reports | Compliant resource statements |
+        | 🤖 **Gemini AI Assistant** | Natural language queries for your data |
+        | 🎯 **Workflow Tracking** | Visual progress through estimation stages |
+        | 🌐 **Implicit 3D Modeling** | RBF-based smooth surface interpolation |
+        | 🔍 **CP Auditor** | Automated quality control and classification |
+        | 📊 **Confidence Scorecard** | AI-generated data quality metrics |
+        
+        ### Workflow Stages
+        
+        1. **Data Management** - Import and validate drillhole data
+        2. **Geological Modelling** - Create 3D implicit models
+        3. **Resource Estimation** - Calculate volumes and tonnages
+        4. **Report Generation** - Generate JORC/SAMREC compliant reports
         
         ### Getting Started
         
         1. **Upload your data** using the sidebar file uploader, or
         2. **Check "Use Demo Data"** to explore with sample drillhole data
         3. **Select a target seam** from the lithology dropdown
-        4. **Explore** the 3D model, cross sections, and thickness maps
-        5. **Generate** a PDF report for your Competent Person review
+        4. **Run AI Audit** to check data quality
+        5. **Explore** the 3D model, cross sections, and thickness maps
+        6. **Generate** a PDF report for your Competent Person review
         
         ### Expected CSV Format
         
